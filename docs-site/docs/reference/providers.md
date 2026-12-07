@@ -73,6 +73,13 @@ PRIORITY, and an optional MARK.
 - MARK, if given, matches the packet mark. It becomes an `fwmark` match with a
   default `/0xff` mask.
 
+The main table is consulted first, at priority 999, so connected networks and
+static routes always win. An rtrule only steers traffic that main has no route
+for. When a provider has `balance` or `fallback`, the default route moves out of
+main into the provider tables, and rtrules steer Internet traffic. When no
+provider has either, the default stays in main and catches that traffic first.
+Upstream Shorewall behaves the same way.
+
 ## The lsm file
 
 `/etc/shorewall/lsm` configures the link monitor. One block per monitored

@@ -1,0 +1,84 @@
+description = "Tracked providers with no balance or fallback under USE_DEFAULT_RT. Main is still consulted first at pref 999, so connected networks are reached directly, and rtrules that send lo and a LAN source to a provider do not capture traffic to connected networks (#50)."
+family = 4
+mode = "script"
+ip_rules = true
+route_tables = ["main", 1, 2]
+
+[[links]]
+node_a = "isp1"
+dev_a = "i0"
+addr_a = "203.0.113.2/24"
+node_b = "fw"
+dev_b = "eth0"
+addr_b = "203.0.113.1/24"
+
+[[links]]
+node_a = "isp2"
+dev_a = "i1"
+addr_a = "198.51.100.2/24"
+node_b = "fw"
+dev_b = "eth1"
+addr_b = "198.51.100.1/24"
+
+[[links]]
+node_a = "client"
+dev_a = "c0"
+addr_a = "10.0.1.2/24"
+node_b = "fw"
+dev_b = "eth2"
+addr_b = "10.0.1.1/24"
+
+[extra_addrs]
+client = ["10.0.1.3/24@c0"]
+isp1 = ["192.0.2.10/32"]
+isp2 = ["198.18.0.10/32"]
+
+[routes]
+fw = "203.0.113.2"
+client = "10.0.1.1"
+isp1 = "203.0.113.1"
+isp2 = "198.51.100.1"
+
+[[probes]]
+id = "fw-to-client-ping"
+from = "fw"
+to = "client"
+addr = "10.0.1.2"
+proto = "icmp"
+expect = "allow"
+
+[[probes]]
+id = "fw-to-client-tcp22"
+from = "fw"
+to = "client"
+addr = "10.0.1.2"
+proto = "tcp"
+port = 22
+expect = "allow"
+
+[[probes]]
+id = "client-to-fw-ping"
+from = "client"
+to = "fw"
+addr = "10.0.1.1"
+proto = "icmp"
+expect = "allow"
+
+[[probes]]
+id = "client-to-net-main-default"
+from = "client"
+to = "isp1"
+addr = "192.0.2.10"
+proto = "tcp"
+port = 80
+expect = "allow"
+peer = "203.0.113.1"
+
+[[probes]]
+id = "fw-to-net-main-default"
+from = "fw"
+to = "isp1"
+addr = "192.0.2.10"
+proto = "tcp"
+port = 80
+expect = "allow"
