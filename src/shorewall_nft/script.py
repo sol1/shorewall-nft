@@ -134,10 +134,9 @@ def _routing(cfg):
     for pri in dict.fromkeys(r.priority for r in cfg.rtrules):
         clear.append(f"    while ip {ipf} rule del pref {pri} 2>/dev/null; "
                      "do :; done")
-    if default_managed:
+    if cfg.providers:
         clear.append(f"    ip {ipf} rule del from {anyaddr} lookup main "
                      "pref 999 2>/dev/null || :")
-    if balanced:
         clear.append(f"    ip {ipf} rule del from {anyaddr} table 250 "
                      "pref 32765 2>/dev/null || :")
         clear.append(f"    ip {ipf} route flush table 250 2>/dev/null || :")
@@ -155,6 +154,14 @@ def _routing(cfg):
         build.append(f"    # provider {p.name} ({p.number}) via {p.interface}")
         gw = p.gateway
         detecting = p.gateway in ("detect", "")
+        # Routes via a gateway carry the interface's first global address as
+        # their source, as upstream's find_first_interface_address gives it.
+        sv = f"PSRC{i}"
+        src = f"${{{sv}:+ src ${sv}}}"
+        findsrc = (f"        {sv}=$(ip {ipf} -o addr show dev {p.interface} "
+                   "scope global 2>/dev/null | head -1 | awk '{print $4}' "
+                   "| cut -d/ -f1)")
+        build.append(f"    {sv}=")
         if p.mark:
             build.append(f"    if {u}; then ip {ipf} rule add fwmark "
                          f"{p.mark:#x}/0xff pref {10000 + i} "
@@ -165,6 +172,7 @@ def _routing(cfg):
             var = f"GW{i}"
             build.append(f"    {var}=")
             build.append(f"    if {u}; then")
+            build.append(findsrc)
             build.append(f"        {var}=$(run_findgw {p.interface})")
             build.append(f'        [ -n "${var}" ] || {var}=$(ip {ipf} route '
                          f"list dev {p.interface} 2>/dev/null | sed -n "
@@ -173,12 +181,13 @@ def _routing(cfg):
                          f"list dev {p.interface} 2>/dev/null | sed -n "
                          f"'s/.* via \\({gwre}*\\).*/\\1/p' | head -1)")
             build.append(f'        if [ -n "${var}" ]; then')
-            build.append(f"            ip {ipf} route replace ${var} "
+            build.append(f"            ip {ipf} route replace ${var}{src} "
                          f"dev {p.interface}")
-            build.append(f"            ip {ipf} route replace ${var} "
+            build.append(f"            ip {ipf} route replace ${var}{src} "
                          f"dev {p.interface} table {p.number}")
             build.append(f"            ip {ipf} route replace default "
-                         f"via ${var} dev {p.interface} table {p.number}")
+                         f"via ${var}{src} dev {p.interface} "
+                         f"table {p.number}")
             build.append("        else")
             # Up but no gateway: a point-to-point interface (WireGuard, ppp)
             # routes via the device.
@@ -189,12 +198,13 @@ def _routing(cfg):
             gw = f"${var}"
         else:
             build.append(f"    if {u}; then")
-            build.append(f"        ip {ipf} route replace {gw} "
+            build.append(findsrc)
+            build.append(f"        ip {ipf} route replace {gw}{src} "
                          f"dev {p.interface}")
-            build.append(f"        ip {ipf} route replace {gw} "
+            build.append(f"        ip {ipf} route replace {gw}{src} "
                          f"dev {p.interface} table {p.number}")
-            build.append(f"        ip {ipf} route replace default via {gw} "
-                         f"dev {p.interface} table {p.number}")
+            build.append(f"        ip {ipf} route replace default via "
+                         f"{gw}{src} dev {p.interface} table {p.number}")
             build.append("    fi")
         if not p.loose:
             build.append(f"    if {u}; then")
@@ -209,7 +219,7 @@ def _routing(cfg):
             nexthops.append((gw, p.interface, p.name, p.balance))
         if p.fallback:
             fallbacks.append((gw, p.interface, p.name, p.number,
-                              p.fallback_weight))
+                              p.fallback_weight, src))
     numbers = {p.name: p.number for p in cfg.providers}
     numbers.update({str(p.number): p.number for p in cfg.providers})
     up = build
@@ -244,6 +254,21 @@ def _routing(cfg):
                   f"table {table}")
         if r.runtime_iface:
             up.append("    fi")
+    if cfg.providers:
+        # The USE_DEFAULT_RT layout, whatever the providers' options, as
+        # upstream's finish_providers emits it: main is consulted at pref 999,
+        # ahead of the fwmark rules and rtrules, so connected and static
+        # routes win; the balance table follows at 32765. The stock main rule
+        # at 32766 is then redundant and is removed. Teardown puts it back
+        # before restore reinstates the saved default.
+        up.append(f"    ip {ipf} rule add from {anyaddr} lookup main "
+                  "pref 999")
+        up.append(f"    ip {ipf} rule add from {anyaddr} table 250 "
+                  "pref 32765")
+        up.append(f"    ip {ipf} rule del from {anyaddr} lookup main "
+                  "pref 32766 2>/dev/null || :")
+        restore.append(f"    ip {ipf} rule add from {anyaddr} lookup main "
+                       "pref 32766 2>/dev/null || :")
     if default_managed:
         # Detect the usable balance nexthops and fallbacks first, so the
         # main-table default is only moved aside when a provider table has a
@@ -260,7 +285,7 @@ def _routing(cfg):
                       f'dev {iface} onlink weight {weight}"')
             up.append("        HAVE_DEFAULT=1")
             up.append("    fi")
-        for gw, iface, name, number, weight in fallbacks:
+        for gw, iface, name, number, weight, src in fallbacks:
             # Last-resort default in table 253, reached only when the balance
             # table has no route. A weight makes a balanced fallback; without
             # one, a metric route ordered by provider number.
@@ -270,32 +295,24 @@ def _routing(cfg):
                 up.append(f'        FBHOPS="$FBHOPS nexthop via {gw} '
                           f'dev {iface} onlink weight {weight}"')
             else:
-                up.append(f"        ip {ipf} route replace default via {gw} "
-                          f"dev {iface} table 253 metric {number} onlink")
+                up.append(f"        ip {ipf} route replace default via "
+                          f"{gw}{src} dev {iface} table 253 "
+                          f"metric {number} onlink")
             up.append("        HAVE_DEFAULT=1")
             up.append("    fi")
-        # Move the main-table lookup ahead to pref 999 so connected routes
-        # win. Take the default out of main only when a provider default is
-        # usable; with every provider down, leave the box's own default in
-        # place so an all-down boot is not cut off.
-        up.append(f"    ip {ipf} rule add from {anyaddr} lookup main "
-                  "pref 999")
+        # The default lives in a provider table, so take it out of main, but
+        # only when a provider default is usable; with every provider down,
+        # leave the box's own default in place so an all-down boot is not
+        # cut off. With neither balance nor fallback, upstream keeps the
+        # default in main, and so does this.
         up.append('    if [ -n "$HAVE_DEFAULT" ]; then')
-        up.append(f"        ip {ipf} rule del from {anyaddr} lookup main "
-                  "pref 32766 2>/dev/null || :")
         up.append(f"        while ip {ipf} route del default table main "
                   "2>/dev/null; do :; done")
         up.append("    fi")
-        # Teardown re-adds the stock main rule before restore reinstates
-        # the saved default.
-        restore.append(f"    ip {ipf} rule add from {anyaddr} lookup main "
-                       "pref 32766 2>/dev/null || :")
         # Install the balanced default over the usable providers.
         up.append('    if [ -n "$NEXTHOPS" ]; then')
         up.append(f"        ip {ipf} route replace default scope global "
                   "table 250 $NEXTHOPS")
-        up.append(f"        ip {ipf} rule add from {anyaddr} table 250 "
-                  "pref 32765")
         up.append("    fi")
         # Install the weighted (balanced) fallback in table 253.
         up.append('    if [ -n "$FBHOPS" ]; then')

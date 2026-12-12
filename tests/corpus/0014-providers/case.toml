@@ -2,6 +2,7 @@ description = "Two-ISP multi-homing: tracked providers, balanced default, dest-p
 family = 4
 mode = "script"
 ip_rules = true
+route_tables = ["main", 1, 2]
 
 [[links]]
 node_a = "isp1"
