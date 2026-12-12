@@ -1,3 +1,15 @@
+shorewall-nft (0.4.3) unstable; urgency=medium
+
+  * The main table is consulted at priority 999 whenever providers are
+    defined, as upstream does under USE_DEFAULT_RT=Yes, not only when a
+    provider has balance or fallback (#50). With track-only providers,
+    rtrules and provider marks no longer send traffic for connected networks
+    out a provider.
+  * Routes via a provider gateway carry the interface's address as their
+    source, as upstream's do.
+
+ -- Dave Kempe <dave@sol1.com.au>  Sat, 12 Dec 2026 17:52:50 +1100
+
 shorewall-nft (0.4.2) unstable; urgency=medium
 
   * Simple traffic shaping's egress side follows upstream (#48). Each

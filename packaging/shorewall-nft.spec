@@ -1,5 +1,5 @@
 Name:           shorewall-nft
-Version:        0.4.2
+Version:        0.4.3
 Release:        1%{?dist}
 Summary:        Shorewall firewall compiler for nftables
 
@@ -222,6 +222,14 @@ exit 0
 %systemd_postun shorewall6-lite.service
 
 %changelog
+* Sat Dec 12 2026 Dave Kempe <dave@sol1.com.au> - 0.4.3-1
+- The main table is consulted at priority 999 whenever providers are defined,
+  as upstream does under USE_DEFAULT_RT=Yes, not only when a provider has
+  balance or fallback (#50). With track-only providers, rtrules and provider
+  marks no longer send traffic for connected networks out a provider.
+- Routes via a provider gateway carry the interface's address as their source,
+  as upstream's do.
+
 * Mon Nov 23 2026 Dave Kempe <dave@sol1.com.au> - 0.4.2-1
 - Simple traffic shaping's egress side follows upstream (#48). Each
   tcinterfaces line gets its own qdisc handles. With OUT-BANDWIDTH '-' the
