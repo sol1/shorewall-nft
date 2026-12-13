@@ -751,6 +751,18 @@ def _redirect_port(to_port, line):
                      f"not {to_port!r}")
 
 
+def _origdport(dport):
+    """The original destination port a redirected or port-forwarded
+    connection must have arrived on, for the filter rule that accepts it at
+    the new port. Upstream adds this match (--ctorigdstport) whenever the
+    DEST column names a port and DPORT is a single port; without it the new
+    port is open on its own. Empty for a list, a range or a negation, which
+    upstream leaves unmatched."""
+    if not dport or dport.startswith("!") or "," in dport or ":" in dport:
+        return ""
+    return dport
+
+
 def _split_nat_flags(spec):
     """Strip a trailing :random or :persistent from a NAT target,
     returning (target, nft-flags)."""
@@ -938,6 +950,7 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
             if not no_accept:
                 rules.append(Rule(action="ACCEPT", source=source,
                                   dest=fw_zone, proto=proto, dport=to_port,
+                                  origdport=_origdport(dport),
                                   saddr=s_addr, origin=origin))
             continue
 
@@ -956,6 +969,8 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
                     rules.append(Rule(action="ACCEPT", source=source,
                                       dest=dest_zone,
                                       proto=proto, dport=to_port or dport,
+                                      origdport=(_origdport(dport)
+                                                 if to_port else ""),
                                       saddr=s_addr, daddr=to_addr,
                                       loglevel=loglevel, logtag=logtag,
                                       origin=origin))
@@ -1032,7 +1047,8 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
                         continue
                     if param == "REDIRECT":
                         to_port, flags = _split_nat_flags(cols[2])
-                        if to_port in ("-", ""):
+                        named = to_port not in ("-", "")
+                        if not named:
                             to_port = mr.dport
                         to_port = _redirect_port(to_port, line)
                         dnat.append(DnatRule(
@@ -1048,10 +1064,12 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
                             to_addr=to_addr, to_port=to_port, saddr=s_addr,
                             rate=rate, origin=origin))
                         accept_dest, accept_daddr = dz, to_addr
+                        named = bool(to_port)
                     if not no_accept:
                         rules.append(Rule(
                             action="ACCEPT", source=source, dest=accept_dest,
                             proto=mr.proto, dport=to_port or mr.dport,
+                            origdport=_origdport(mr.dport) if named else "",
                             saddr=s_addr, daddr=accept_daddr,
                             loglevel=loglevel, logtag=logtag, origin=origin))
             continue

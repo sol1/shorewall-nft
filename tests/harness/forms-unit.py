@@ -995,6 +995,31 @@ form_ok("rules: DNAT honours the RATE LIMIT column",
          "rules": "?SECTION NEW\nDNAT net loc:10.0.0.9 tcp 80 - - 10/min:5\n"},
         expect="limit rate 10/minute burst 5 packets dnat ip to 10.0.0.9")
 
+# --- rules: a REDIRECT or DNAT to a new port accepts at that port only what
+# arrived on the original port, as upstream's --ctorigdstport. Without it the
+# new port is open on its own (github #52). Upstream adds the match only when
+# DEST names a port and DPORT is a single port. ---
+NAT2 = {"zones": "fw firewall\nnet ipv4\nloc ipv4\n",
+        "interfaces": "?FORMAT 2\nnet eth0\nloc eth1\n"}
+form_ok("rules: REDIRECT accepts the new port only via the original port",
+        {"rules": "?SECTION NEW\nREDIRECT net ssh tcp 12345\n"},
+        expect="tcp dport ssh ct original proto-dst 12345 accept")
+form_ok("rules: REDIRECT from a port list has no original-port match",
+        {"rules": "?SECTION NEW\nREDIRECT net 3128 tcp 80,8080\n"},
+        absent=["ct original proto-dst"])
+form_ok("rules: a macro REDIRECT matches the macro's port as the original",
+        {"rules": "?SECTION NEW\nSSH(REDIRECT) net 12345\n"},
+        expect="tcp dport 12345 ct original proto-dst 22 accept")
+form_ok("rules: DNAT to a new port accepts it only via the original port",
+        dict(NAT2, rules="?SECTION NEW\nDNAT net loc:10.0.0.9:22 tcp 2222\n"),
+        expect="tcp dport 22 ct original proto-dst 2222 accept")
+form_ok("rules: DNAT without a server port has no original-port match",
+        dict(NAT2, rules="?SECTION NEW\nDNAT net loc:10.0.0.9 tcp 80\n"),
+        absent=["ct original proto-dst"])
+form_ok("rules: DNAT from a port range has no original-port match",
+        dict(NAT2, rules="?SECTION NEW\nDNAT net loc:10.0.0.9:22 tcp 2000:2010\n"),
+        absent=["ct original proto-dst"])
+
 # nft's NAT grammar accepts the optional `ip` family qualifier but not an
 # `ip6` counterpart.  This surfaced with a Ping/DNAT macro because the parser
 # rejected `dnat ip6 to` after successfully parsing the ICMPv6 match.  Keep an

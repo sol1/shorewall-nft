@@ -565,6 +565,11 @@ def _rule_match(rule, family=4, sets=None, ifmap=None):
             post.append("meta l4proto ipv6-icmp")
     elif proto:
         post.append(f"meta l4proto {proto}")
+    if rule.origdport:
+        # The port a REDIRECT or DNAT connection arrived on, as upstream's
+        # --ctorigdstport, so the accept at the new port admits only the
+        # translated traffic and not direct connections to it.
+        post.append(f"ct original proto-dst {rule.origdport}")
     if rule.tcpflags:
         # A TCP-flag match rides after the l4proto tcp dependency, the way the
         # TCP-flag actions (TCPFlags, RST, dropNotSyn, ...) build it.

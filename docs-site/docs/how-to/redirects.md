@@ -23,6 +23,22 @@ This catches web traffic (TCP 80) from the local network and sends it to a proxy
 listening on port 3128 on the firewall. The client is not configured for a proxy
 and does not know one is there.
 
+## Moving a service to another port
+
+A redirect can also move a service to a different port. This makes SSH on the
+firewall answer on port 12345 from the Internet.
+
+```text
+#ACTION     SOURCE   DEST   PROTO   DPORT
+REDIRECT    net      22     tcp     12345
+```
+
+The rule accepts a connection to port 22 only if it arrived on port 12345. A
+direct connection to port 22 from the Internet still meets the `net` policy. A
+`DNAT` that changes the port works the same way. This holds when `DPORT` is a
+single port. With a list or a range of ports, the new port is accepted however
+the connection arrived.
+
 ## A complete rules file
 
 The proxy on the firewall still needs to reach the Internet, so keep the firewall's
