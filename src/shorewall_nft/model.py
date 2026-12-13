@@ -60,6 +60,7 @@ class Rule:
     saddr: str = ""           # source address match
     daddr: str = ""           # destination address match
     origdest: str = ""        # conntrack original destination match
+    origdport: str = ""       # conntrack original destination port match
     rate: str = ""            # RATE LIMIT column, raw
     user: str = ""            # USER/GROUP column, raw
     mark: str = ""            # MARK test column, raw

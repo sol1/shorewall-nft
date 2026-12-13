@@ -1,0 +1,62 @@
+description = "REDIRECT and DNAT to a new port accept only connections that arrived on the original port, as upstream matches --ctorigdstport. A direct connection to the new port is dropped by the net policy (#52)."
+family = 4
+
+[[links]]
+node_a = "server"
+dev_a = "s0"
+addr_a = "10.0.2.2/24"
+node_b = "fw"
+dev_b = "eth0"
+addr_b = "10.0.2.1/24"
+
+[[links]]
+node_a = "client"
+dev_a = "c0"
+addr_a = "10.0.1.2/24"
+node_b = "fw"
+dev_b = "eth1"
+addr_b = "10.0.1.1/24"
+
+[routes]
+server = "10.0.2.1"
+client = "10.0.1.1"
+
+[[probes]]
+id = "net-redirected-12345"
+from = "server"
+to = "fw"
+addr = "10.0.2.1"
+proto = "tcp"
+port = 12345
+listen_port = 22
+expect = "allow"
+peer = "10.0.2.2"
+
+[[probes]]
+id = "net-direct-22"
+from = "server"
+to = "fw"
+addr = "10.0.2.1"
+proto = "tcp"
+port = 22
+expect = "drop"
+
+[[probes]]
+id = "net-dnat-2222"
+from = "server"
+to = "client"
+addr = "10.0.2.1"
+proto = "tcp"
+port = 2222
+listen_port = 22
+expect = "allow"
+peer = "10.0.2.2"
+
+[[probes]]
+id = "net-direct-client-22"
+from = "server"
+to = "client"
+addr = "10.0.1.2"
+proto = "tcp"
+port = 22
+expect = "drop"
