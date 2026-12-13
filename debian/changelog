@@ -1,3 +1,13 @@
+shorewall-nft (0.4.4) unstable; urgency=high
+
+  * Security: a REDIRECT or DNAT that changes the port accepted the new port
+    outright, so it was open on its own from the source zone, ahead of the
+    policy (#52). The accept now matches the original destination port, as
+    upstream's --ctorigdstport does, when DEST names a port and DPORT is a
+    single port. Every earlier release is affected.
+
+ -- Dave Kempe <dave@sol1.com.au>  Mon, 14 Dec 2026 08:46:23 +1100
+
 shorewall-nft (0.4.3) unstable; urgency=medium
 
   * The main table is consulted at priority 999 whenever providers are

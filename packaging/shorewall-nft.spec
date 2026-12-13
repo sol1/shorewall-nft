@@ -1,5 +1,5 @@
 Name:           shorewall-nft
-Version:        0.4.3
+Version:        0.4.4
 Release:        1%{?dist}
 Summary:        Shorewall firewall compiler for nftables
 
@@ -222,6 +222,13 @@ exit 0
 %systemd_postun shorewall6-lite.service
 
 %changelog
+* Mon Dec 14 2026 Dave Kempe <dave@sol1.com.au> - 0.4.4-1
+- Security: a REDIRECT or DNAT that changes the port accepted the new port
+  outright, so it was open on its own from the source zone, ahead of the policy
+  (#52). The accept now matches the original destination port, as upstream's
+  --ctorigdstport does, when DEST names a port and DPORT is a single port.
+  Every earlier release is affected.
+
 * Sat Dec 12 2026 Dave Kempe <dave@sol1.com.au> - 0.4.3-1
 - The main table is consulted at priority 999 whenever providers are defined,
   as upstream does under USE_DEFAULT_RT=Yes, not only when a provider has
