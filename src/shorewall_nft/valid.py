@@ -86,6 +86,40 @@ def integer(spec, line, col="number", base=10):
         raise line.error(f"invalid {col} {spec!r}")
 
 
+_ID = r"(?:\d+(?:-\d+)?|[A-Za-z_][\w.-]*)"
+_USER_ENTRY = re.compile(rf"^(?:{_ID})?(?::(?:{_ID}|@{_ID}))?$")
+_RANGE = re.compile(r"^\d+-\d+$")
+
+
+def user_list(spec, line, col="user"):
+    """The USER column: [!]entry[,entry...], each entry user, :group,
+    user:group or :@group (any member of group). A leading ! negates the
+    whole list. The names reach nft and the lifecycle script, so only
+    plain identifiers, numbers and number ranges get through."""
+    s = spec[1:] if spec.startswith("!") else spec
+    if "+" in s:
+        raise line.error(f"program-name owner match ({spec}) is not "
+                         "supported; the kernel no longer has it")
+    entries = s.split(",")
+    for e in entries:
+        if not e or e == ":" or not _USER_ENTRY.match(e) or e.startswith("!"):
+            raise line.error(f"invalid {col} {spec!r}")
+        u, _, g = e.partition(":")
+        for r in (u, g.lstrip("@")):
+            if _RANGE.match(r):
+                lo, hi = (int(x) for x in r.split("-"))
+                if hi < lo:
+                    raise line.error(f"invalid {col} range {r!r}")
+        if g.startswith("@"):
+            if u:
+                raise line.error(f"{col} {e!r}: a :@group membership "
+                                 "match cannot also name a user")
+            if _RANGE.match(g[1:]):
+                raise line.error(f"{col} {e!r}: a :@group membership "
+                                 "match takes one group, not a range")
+    return spec
+
+
 def mark(spec, line, col="mark", negatable=True):
     """A packet mark: an optional leading ! (only where a match negation is
     allowed), then value or value/mask, each an integer in any base. The

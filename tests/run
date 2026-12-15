@@ -318,6 +318,7 @@ def main():
                   "netmap-unit.py", "lsm-unit.py", "lsm-proof.sh",
                   "lsm-once-proof.sh", "units-unit.py", "copy-unit.py",
                   "routing-unit.py", "diag-unit.py", "tc-unit.py",
+                  "user-unit.py",
                   "docs-proof.py"):
         name = proof.replace(".sh", "")
         r = sh([os.path.join(HARNESS, proof)])

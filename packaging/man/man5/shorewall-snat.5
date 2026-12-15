@@ -2,12 +2,12 @@
 .\"     Title: shorewall-snat
 .\"    Author: [FIXME: author] [see http://www.docbook.org/tdg5/en/html/author]
 .\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
-.\"      Date: 08/05/2026
+.\"      Date: 12/16/2026
 .\"    Manual: Configuration Files
 .\"    Source: Configuration Files
 .\"  Language: English
 .\"
-.TH "SHOREWALL\-SNAT" "5" "08/05/2026" "Configuration Files" "Configuration Files"
+.TH "SHOREWALL\-SNAT" "5" "12/16/2026" "Configuration Files" "Configuration Files"
 .\" -----------------------------------------------------------------
 .\" * Define some portability stuff
 .\" -----------------------------------------------------------------
@@ -499,6 +499,23 @@ The ability to specify a program name was removed from Netfilter in kernel versi
 .sp .5v
 .RE
 .RE
+.sp
+\fBnftables:\fR
+a user becomes
+\fBmeta skuid\fR
+and a group
+\fBmeta skgid\fR\&. A list becomes one anonymous set per kind, such as
+\fBmeta skuid { joe, ann }\fR, and a user:group pair is a rule of its own\&. A leading
+\fB!\fR
+negates the whole list: the rule matches none of the entries\&. The kernel compares a group with the socket\*(Aqs effective group only, so :kids does not match a member of kids whose own primary group is in effect\&.
+.sp
+\fBnftables:\fR
+shorewall\-nft adds
+\fB:@\fR\fIgroup\fR, which matches any member of the group: a user listed in the group, a user whose primary group it is, or a program running under the group\&. It becomes
+\fBmeta skuid @_members_\fR\fIgroup\fR, a set of user ids the start script fills from the group database (getent), plus
+\fBmeta skgid\fR
+\fIgroup\fR\&. Membership is read at start and reload; after changing a group, run
+\fBshorewall reload\fR\&. Upstream Shorewall does not accept this form\&.
 .RE
 .PP
 \fBSWITCH \- [!]\fR\fB\fIswitch\-name\fR\fR\fB[={0|1}]\fR

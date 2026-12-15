@@ -575,11 +575,14 @@ def _rule_match(rule, family=4, sets=None, ifmap=None):
         # TCP-flag actions (TCPFlags, RST, dropNotSyn, ...) build it.
         post.append(rule.tcpflags)
     post += _extra_matches(rule)
+    user_alts = _user_alts(rule.user, sets) if rule.user else [None]
     lines = []
     for sa in src_alts:
         for da in dst_alts:
             addr = [a for a in (sa, da) if a]
-            lines.append(" ".join(pre + addr + post))
+            for ua in user_alts:
+                lines.append(" ".join(pre + addr + post
+                                      + ([ua] if ua else [])))
     return lines
 
 
@@ -605,21 +608,69 @@ def _rate_match(rate):
     return out
 
 
-def _user_match(user):
-    """USER/GROUP column to skuid/skgid. Only valid from the firewall."""
+def _members_setname(group):
+    """The nft set of uids that belong to a group, for the :@group form.
+    The lifecycle script fills it at load from the group database."""
+    return "_members_" + re.sub(r"[^0-9A-Za-z]", "_", group)
+
+
+def _id_set(ids):
+    return ids[0] if len(ids) == 1 else "{ " + ", ".join(ids) + " }"
+
+
+def _user_alts(user, sets=None):
+    """USER column to skuid/skgid matches, as a list of alternatives, one
+    nft rule each. Only valid from the firewall.
+
+    A list matches any of its entries. Plain users share one skuid set and
+    plain groups one skgid set; a user:group pair is its own alternative.
+    :@group matches a member of the group: its uid is in the group's
+    member set, or the socket runs under the group itself. A leading !
+    matches none of the entries, so it is one rule of negated tests."""
     if user.startswith("+"):
         raise ConfigError(f"program-name owner match ({user}) not "
                           "supported yet")
-    neg = ""
-    if user.startswith("!"):
-        neg, user = "!= ", user[1:]
-    u, _, g = user.partition(":")
-    parts = []
-    if u:
-        parts.append(f"skuid {neg}{u}")
-    if g:
-        parts.append(f"skgid {neg}{g}")
-    return "meta " + " meta ".join(parts)
+    neg = user.startswith("!")
+    if neg:
+        user = user[1:]
+    users, groups, pairs, members = [], [], [], []
+    for e in user.split(","):
+        u, _, g = e.partition(":")
+        if g.startswith("@"):
+            g = g[1:]
+            members.append(g)
+            if sets is not None:
+                sets.add(f"members:{g}")
+            groups.append(g)
+        elif u and g:
+            pairs.append((u, g))
+        elif u:
+            users.append(u)
+        elif g:
+            groups.append(g)
+    users = list(dict.fromkeys(users))
+    groups = list(dict.fromkeys(groups))
+    if neg:
+        parts = []
+        if users:
+            parts.append(f"meta skuid != {_id_set(users)}")
+        if groups:
+            parts.append(f"meta skgid != {_id_set(groups)}")
+        for u, g in pairs:
+            parts.append(f"meta skuid != {u} meta skgid != {g}")
+        for g in dict.fromkeys(members):
+            parts.append(f"meta skuid != @{_members_setname(g)}")
+        return [" ".join(parts)]
+    alts = []
+    if users:
+        alts.append(f"meta skuid {_id_set(users)}")
+    if groups:
+        alts.append(f"meta skgid {_id_set(groups)}")
+    for u, g in pairs:
+        alts.append(f"meta skuid {u} meta skgid {g}")
+    for g in dict.fromkeys(members):
+        alts.append(f"meta skuid @{_members_setname(g)}")
+    return alts
 
 
 def _mark_match(mark):
@@ -715,8 +766,6 @@ def _extra_matches(rule):
     out = []
     if rule.rate:
         out.append(_rate_match(rule.rate))
-    if rule.user:
-        out.append(_user_match(rule.user))
     if rule.mark:
         out.append(_mark_match(rule.mark))
     if rule.connlimit:
@@ -785,6 +834,8 @@ def _collect_sets(cfg, sink):
         if d.origdest:
             _addr_or_ifaddr(d.origdest, ifmap, sink)
     for s in cfg.snat:
+        if s.user:
+            _user_alts(s.user, sink)
         if s.source:
             _match_addr(s.source, "saddr", ipkw, sink)
         if s.daddr:
@@ -812,7 +863,7 @@ def external_sets(cfg):
     _collect_sets(cfg, sink)
     out = []
     for name in sorted(sink):
-        if name.startswith("geoip:") or name.startswith("ifaddr:"):
+        if name.startswith(("geoip:", "ifaddr:", "members:")):
             continue
         defn = cfg.ipsets.get(name)
         if not (defn and defn.elements):
@@ -832,6 +883,15 @@ def iface_addr_sets(cfg):
             phys = name.split(":", 1)[1]
             out.append((_ifaddr_setname(phys), phys))
     return out
+
+
+def member_sets(cfg):
+    """(setname, group) for every :@group in a USER column, so the
+    lifecycle script can fill each set with the group's member uids."""
+    sink = set()
+    _collect_sets(cfg, sink)
+    return [(_members_setname(n.split(":", 1)[1]), n.split(":", 1)[1])
+            for n in sorted(sink) if n.startswith("members:")]
 
 
 # Named base-chain priorities and their numeric values. The names are
@@ -953,6 +1013,14 @@ class Emitter:
                 # the interface's primary address by the lifecycle script.
                 self.out(f"set {_ifaddr_setname(name.split(':', 1)[1])} {{", 1)
                 self.out(f"type {addr_type};", 2)
+                self.out("}", 1)
+                continue
+            if name.startswith("members:"):
+                # An empty uid set for the :@group form, filled at load with
+                # the group's members by the lifecycle script.
+                self.out(f"set {_members_setname(name.split(':', 1)[1])} {{",
+                         1)
+                self.out("type uid;", 2)
                 self.out("}", 1)
                 continue
             defn = cfg.ipsets.get(name)
@@ -2657,8 +2725,8 @@ class Emitter:
                 m.append(f"meta l4proto {s.proto}")
             if s.mark:
                 m.append(_mark_match(s.mark))
-            if s.user:
-                m.append(_user_match(s.user))
+            user_alts = (_user_alts(s.user, self.sets) if s.user
+                         else [None])
             flags = f" {s.flags}" if s.flags else ""
             if s.action == "MASQUERADE" or s.detect:
                 # detect (the outgoing interface's own address) is what
@@ -2671,7 +2739,9 @@ class Emitter:
                 verdict = (f"snat {self._nat_fam(ipkw)}to "
                            f"{_unbracket(s.to_addr)}{flags}")
             comment = f' comment "{s.origin}"' if s.origin else ""
-            self.out(" ".join(m) + f" {verdict}{comment}", 2)
+            for ua in user_alts:
+                self.out(" ".join(m + ([ua] if ua else []))
+                         + f" {verdict}{comment}", 2)
         self.out("}", 1)
 
 
@@ -2733,6 +2803,8 @@ def render_stop(cfg):
             lines.append("    }")
             lines.append("")
             continue
+        if name.startswith("members:"):
+            continue                    # only the started rules use it
         if name.startswith("ifaddr:"):
             lines.append(f"    set {_ifaddr_setname(name.split(':', 1)[1])} {{")
             lines.append(f"        type {addr_type};")

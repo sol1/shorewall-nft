@@ -629,6 +629,28 @@
               </listitem>
             </varlistentry>
           </variablelist>
+
+          <para><emphasis role="bold">nftables:</emphasis> a user becomes
+          <emphasis role="bold">meta skuid</emphasis> and a group <emphasis
+          role="bold">meta skgid</emphasis>. A list becomes one anonymous set
+          per kind, such as <emphasis role="bold">meta skuid { joe, ann
+          }</emphasis>, and a user:group pair is a rule of its own. A leading
+          <emphasis role="bold">!</emphasis> negates the whole list: the rule
+          matches none of the entries. The kernel compares a group with the
+          socket's effective group only, so :kids does not match a member of
+          kids whose own primary group is in effect.</para>
+
+          <para><emphasis role="bold">nftables:</emphasis> shorewall-nft adds
+          <emphasis role="bold">:@</emphasis><emphasis>group</emphasis>, which
+          matches any member of the group: a user listed in the group, a user
+          whose primary group it is, or a program running under the group. It
+          becomes <emphasis role="bold">meta skuid
+          @_members_</emphasis><emphasis>group</emphasis>, a set of user ids
+          the start script fills from the group database (getent), plus
+          <emphasis role="bold">meta skgid</emphasis> <emphasis>group</emphasis>.
+          Membership is read at start and reload; after changing a group, run
+          <emphasis role="bold">shorewall reload</emphasis>. Upstream Shorewall
+          does not accept this form.</para>
         </listitem>
       </varlistentry>
 

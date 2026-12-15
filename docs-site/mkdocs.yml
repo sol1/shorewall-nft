@@ -69,6 +69,7 @@ nav:
       - Masquerading and SNAT: how-to/masquerading.md
       - Redirecting a port: how-to/redirects.md
       - Rate limiting: how-to/rate-limiting.md
+      - Local users and groups: how-to/local-users.md
       - Logging: how-to/logging.md
       - Blacklisting: how-to/blacklisting.md
       - Multiple ISPs and failover: how-to/multi-isp.md

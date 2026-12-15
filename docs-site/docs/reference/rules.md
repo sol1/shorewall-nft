@@ -40,7 +40,9 @@ Only the first few columns are used in most rules. Leave the rest at `-`.
 : Rate-limit new connections this rule matches.
 
 `USER`
-: Match by the local user or group that owns the socket.
+: Match by the local user or group that owns the socket: `joe`, `:kids`,
+  `joe:kids`, a list such as `joe,ann`, or `:@kids` for any member of a group.
+  Only from `$FW`. See [Matching local users and groups](../how-to/local-users.md).
 
 `MARK`
 : Match on a packet mark.
