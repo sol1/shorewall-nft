@@ -1,5 +1,5 @@
 Name:           shorewall-nft
-Version:        0.4.4
+Version:        0.4.5
 Release:        1%{?dist}
 Summary:        Shorewall firewall compiler for nftables
 
@@ -227,6 +227,20 @@ exit 0
 %systemd_postun shorewall6-lite.service
 
 %changelog
+* Wed Dec 16 2026 Dave Kempe <dave@sol1.com.au> - 0.4.5-1
+- The USER column accepts a comma list, as upstream has since 4.5.8. A list
+  matches any of its entries; a leading ! matches none of them.
+- New :@group USER form matches any member of a group, listed or by primary
+  group. nft skgid sees only the effective group, so :group never matched a
+  member running under their own primary group. The members are loaded into a
+  uid set at start and reload.
+- New shorewall refresh-members command and shorewall-refresh-members.timer re-
+  read group memberships every minute and update only the sets that changed.
+  The timer is installed disabled.
+- The SELinux module grants name service access for getent with sssd or LDAP.
+- tests/run ignores the tc direct_packets_stat counter, which made a tc case
+  fail at random.
+
 * Mon Dec 14 2026 Dave Kempe <dave@sol1.com.au> - 0.4.4-1
 - Security: a REDIRECT or DNAT that changes the port accepted the new port
   outright, so it was open on its own from the source zone, ahead of the policy
