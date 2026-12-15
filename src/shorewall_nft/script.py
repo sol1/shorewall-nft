@@ -720,6 +720,48 @@ fill_iface_addrs() {{
     done
 }}
 
+# :@group sets: setname:group pairs, each filled at load with the uids of
+# the group's members, both those listed in the group and those whose
+# primary group it is. Membership is read here, so a change to the group
+# takes effect at the next reload.
+MEMBER_SETS="{member_sets}"
+
+group_db() {{
+    if command -v getent >/dev/null 2>&1; then
+        getent "$@"
+    elif [ -n "$2" ]; then
+        awk -F: -v k="$2" '$1 == k || $3 == k' "/etc/$1"
+    else
+        cat "/etc/$1"
+    fi
+}}
+
+fill_members() {{
+    [ -n "$MEMBER_SETS" ] || return 0
+    for pair in $MEMBER_SETS; do
+        set=${{pair%%:*}}
+        grp=${{pair#*:}}
+        line=$(group_db group "$grp" | head -n1)
+        if [ -z "$line" ]; then
+            echo "$0: WARNING: group $grp not found, :@$grp matches no user" >&2
+            continue
+        fi
+        gid=$(echo "$line" | cut -d: -f3)
+        uids=$(group_db passwd | awk -F: -v g="$gid" '$4 == g {{print $3}}')
+        for u in $(echo "$line" | cut -d: -f4 | tr , ' '); do
+            uid=$(id -u "$u" 2>/dev/null) && uids="$uids $uid"
+        done
+        elems=$(for u in $uids; do echo "$u"; done | sort -un | tr '\\n' ',')
+        elems=${{elems%,}}
+        # Replace the set in one transaction, so a refresh also drops users
+        # who have left the group and the set is never seen half-filled.
+        {{
+            echo "flush set {table} $set"
+            [ -n "$elems" ] && echo "add element {table} $set {{ $elems }}"
+        }} | nft -f - 2>/dev/null || :
+    done
+}}
+
 {extensions}
 apply_sysctls() {{
 {sysctls}
@@ -858,6 +900,8 @@ case "$1" in
         # Fill the &interface address sets from the live interfaces, so the
         # rules that reference them match the current primary addresses.
         fill_iface_addrs
+        # Fill the :@group sets with each group's current members.
+        fill_members
         # Enable forwarding and the per-interface sysctls only after the
         # filter is loaded, so there is never a window with forwarding on
         # and no ruleset.
@@ -1001,7 +1045,8 @@ def _extensions(cfg):
 
 def render_script(cfg, ruleset, stop_ruleset):
     from . import chunk
-    from .emit import table_for, external_sets, iface_addr_sets
+    from .emit import (table_for, external_sets, iface_addr_sets,
+                       member_sets)
     table = table_for(cfg.family)
     ipf = "-6" if cfg.family == 6 else "-4"
     vardir_default = ("/var/lib/shorewall6-nft" if cfg.family == 6
@@ -1010,6 +1055,7 @@ def render_script(cfg, ruleset, stop_ruleset):
                      else "/var/run/shorewall-nft")
     dynsets = " ".join(external_sets(cfg))
     ifaddr_sets = " ".join(f"{s}:{p}" for s, p in iface_addr_sets(cfg))
+    member_sets_ = " ".join(f"{s}:{g}" for s, g in member_sets(cfg))
     sysctls = "\n".join(f"    sysctl -qw {s}" for s in _sysctls(cfg)) or "    :"
     routing_build, routing_clear, routing_restore = _routing(cfg)
     # Simple shaping (tcinterfaces) and classful shaping (tcdevices)
@@ -1022,6 +1068,7 @@ def render_script(cfg, ruleset, stop_ruleset):
                            vardir_default=vardir_default,
                            state_default=state_default, dynsets=dynsets,
                            ifaddr_sets=ifaddr_sets,
+                           member_sets=member_sets_,
                            extensions=_extensions(cfg),
                            routing_build=routing_build,
                            routing_clear=routing_clear,

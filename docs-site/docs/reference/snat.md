@@ -26,7 +26,8 @@ replaces the private source with its own public address.
 : Limit the rewrite to one protocol and port.
 
 `MARK`, `USER`
-: Limit it to marked traffic, or to traffic from one local user or group.
+: Limit it to marked traffic, or to traffic from local users or groups. `USER`
+  takes the same forms as in [rules](rules.md), including `:@kids`.
 
 The other columns are described in the configuration comments.
 
