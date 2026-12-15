@@ -103,7 +103,9 @@ if [ -n "$SERVICEDIR" ]; then
     for unit in shorewall.service shorewall6.service \
                 shorewall-lsm.service \
                 shorewall-geoip-update.service \
-                shorewall-geoip-update.timer; do
+                shorewall-geoip-update.timer \
+                shorewall-refresh-members.service \
+                shorewall-refresh-members.timer; do
         # Point ExecStart and friends at the real binary directory. On a
         # unified /usr (Fedora 42 and later) that is /usr/bin, reached
         # through SBINDIR, not the /usr/sbin the units name by default.

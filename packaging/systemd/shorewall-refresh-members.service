@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh shorewall-nft :@group member sets
+Documentation=man:shorewall(8)
+# Only meaningful once the firewall is up and the member sets exist.
+After=shorewall.service shorewall6.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/shorewall refresh-members
+ExecStart=/usr/sbin/shorewall6 refresh-members

@@ -103,6 +103,8 @@ install -D -m 0644 packaging/selinux/%{selinux_module}.pp \
 %{_unitdir}/shorewall-lsm.service
 %{_unitdir}/shorewall-geoip-update.service
 %{_unitdir}/shorewall-geoip-update.timer
+%{_unitdir}/shorewall-refresh-members.service
+%{_unitdir}/shorewall-refresh-members.timer
 %{_mandir}/man8/shorewall*.8*
 %{_mandir}/man5/shorewall*.5*
 %dir %{_datadir}/selinux/packages/%{name}
@@ -149,6 +151,7 @@ fi
 %systemd_post shorewall6.service
 %systemd_post shorewall-lsm.service
 %systemd_post shorewall-geoip-update.timer
+%systemd_post shorewall-refresh-members.timer
 # Load the SELinux policy module. It labels the state directory
 # /var/lib/shorewall-nft and adds the runtime directory rules the stock shorewall
 # policy lacks (/run/shorewall-nft, /run/shorewall6-nft). A no-op where SELinux
@@ -165,12 +168,14 @@ fi
 %systemd_preun shorewall6.service
 %systemd_preun shorewall-lsm.service
 %systemd_preun shorewall-geoip-update.timer
+%systemd_preun shorewall-refresh-members.timer
 
 %postun
 %systemd_postun shorewall.service
 %systemd_postun shorewall6.service
 %systemd_postun shorewall-lsm.service
 %systemd_postun shorewall-geoip-update.timer
+%systemd_postun shorewall-refresh-members.timer
 # Remove the SELinux policy module only on final erase, not on upgrade.
 if [ $1 -eq 0 ]; then
     %selinux_modules_uninstall -s %{selinuxtype} %{selinux_module}
