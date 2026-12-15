@@ -1188,6 +1188,16 @@ def cmd_savesets(args, family):
     return _run_script(script, "savesets")
 
 
+def cmd_refresh_members(args, family):
+    """Re-read the group database and update the :@group member sets whose
+    members changed. Leaves the rest of the ruleset alone, so it is cheap
+    enough for the shorewall-refresh-members timer to run every minute."""
+    script = _script_path(_vardir(family))
+    if not os.path.exists(script):
+        return 0
+    return _run_script(script, "refresh-members")
+
+
 def _compat_report(confdir):
     """List the config files present and their support state. Returns
     (lines, unsupported_present)."""
@@ -2380,6 +2390,8 @@ _HELP_GROUPS = [
          "Manage a saved ruleset."),
         (["savesets"], "",
          "Snapshot externally-filled ipsets so they survive a reload or reboot."),
+        (["refresh-members"], "",
+         "Re-read :@group memberships and update the sets that changed."),
         (["automate"], "command",
          "The JSON machine interface for configuration-management tools."),
     ]),
@@ -2492,6 +2504,7 @@ VERBS = {
     "ipcalc": cmd_ipcalc,
     "iprange": cmd_iprange,
     "savesets": cmd_savesets,
+    "refresh-members": cmd_refresh_members,
     "geoip-update": cmd_geoip_update,
     "migrate": cmd_migrate,
     "remote-start": cmd_remote_start,

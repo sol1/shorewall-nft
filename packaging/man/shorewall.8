@@ -147,6 +147,12 @@ Manage a saved ruleset.
 snapshots the runtime contents of externally-filled ipsets so they
 survive a reload or a reboot restore.
 .TP
+.B refresh-members
+Re-read the group database and update the member set of each
+\fB:@\fIgroup\fR in a USER column whose members changed. The rest of the
+ruleset is untouched. The shorewall-refresh-members timer runs it every
+minute when enabled.
+.TP
 .B automate \fIcommand
 The machine interface for configuration management tools such as
 Ansible. Reads and writes the configuration and reports state as JSON.

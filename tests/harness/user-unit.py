@@ -226,6 +226,7 @@ try:
         with open(sh, "w") as f:
             f.write(f"""set -e
 PATH={bindir}:/usr/sbin:$PATH
+STATE={work}/state
 ip link set lo up
 ip link add eth0 type dummy
 ip addr add 192.0.2.1/24 dev eth0
@@ -270,29 +271,56 @@ except OSError:
     else:
         bad(":@3001 matches root", f"{out!r} {err[-300:]!r}")
 
-    # A second fill replaces the set: a user who left is dropped.
+    # refresh-members (fill_members changed) touches a set only when its
+    # members change, drops a user who left, and empties the set of a group
+    # that is gone. Without a started table it does nothing.
     ruleset, script = script_for(":@3000")
     body = functions(script, ["group_db", "fill_members"])
     rs = os.path.join(work, "r2.nft")
     with open(rs, "w") as f:
         f.write(ruleset)
     sh = os.path.join(work, "t2.sh")
+    show = "nft list set ip shorewall _members_3000 | tr -d '\\n\\t'; echo"
     with open(sh, "w") as f:
         f.write(f"""PATH={bindir}:/usr/sbin:$PATH
-nft -f {rs}
+STATE={work}/state2
 {body}
+echo "== stopped"; fill_members changed
+nft -f {rs}
 fill_members
+echo "== same"; fill_members changed
 sed -i 's/alice,ghost/ghost/' {bindir}/getent
-fill_members
-nft list set ip shorewall _members_3000 | tr -d '\\n\\t'
+echo "== left"; fill_members changed; {show}
+sed -i 's/"group 3000")/"group 9999")/' {bindir}/getent
+echo "== gone"; fill_members changed 2>&1; {show}
+echo "== gone again"; fill_members changed 2>&1
+echo "== end"
 """)
     r = subprocess.run(["unshare", "-r", "-n", "sh", sh],
                        capture_output=True, text=True)
-    if "elements = { 1002 }" in r.stdout:
-        ok("refill drops a user who left the group")
-    else:
-        bad("refill drops a user who left the group",
-            f"{r.stdout!r} {r.stderr[-300:]!r}")
+    steps = {}
+    for chunk in r.stdout.split("== ")[1:]:
+        name, _, rest = chunk.partition("\n")
+        steps[name] = rest.strip()
+    checks = [
+        ("refresh with no started table does nothing",
+         steps.get("stopped") == ""),
+        ("refresh with no change is silent",
+         steps.get("same") == ""),
+        ("refresh drops a user who left the group",
+         "members now: 1002" in steps.get("left", "")
+         and "elements = { 1002 }" in steps.get("left", "")),
+        ("refresh empties the set of a group that is gone",
+         "not found" in steps.get("gone", "")
+         and "elements" not in steps.get("gone", "")),
+        ("a gone group warns once, not every refresh",
+         steps.get("gone again") == ""),
+    ]
+    for name, passed in checks:
+        if passed:
+            ok(name)
+        else:
+            bad(name, f"{r.stdout!r} {r.stderr[-300:]!r}")
     with open(os.path.join(bindir, "getent"), "w") as f:
         f.write(STUB_GETENT)
 

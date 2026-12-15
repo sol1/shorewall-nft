@@ -26,7 +26,7 @@ LOGFILE=
 firewall="$VARDIR/firewall"
 
 usage() {
-    echo "usage: $prog {start|stop|restart|reload|clear|check|status|version}" >&2
+    echo "usage: $prog {start|stop|restart|reload|clear|check|status|refresh-members|version}" >&2
     echo "       $prog show capabilities" >&2
     exit 2
 }
@@ -36,7 +36,7 @@ verb=${1:-}
 shift
 
 case "$verb" in
-    start|stop|restart|reload|clear|check|status)
+    start|stop|restart|reload|clear|check|status|refresh-members)
         if [ ! -x "$firewall" ]; then
             echo "$prog: no firewall script at $firewall." >&2
             echo "$prog: deploy one with 'shorewall load' from the admin" >&2

@@ -722,8 +722,8 @@ fill_iface_addrs() {{
 
 # :@group sets: setname:group pairs, each filled at load with the uids of
 # the group's members, both those listed in the group and those whose
-# primary group it is. Membership is read here, so a change to the group
-# takes effect at the next reload.
+# primary group it is. Membership is read here, at start and reload, and by
+# refresh-members (the shorewall-refresh-members timer runs it).
 MEMBER_SETS="{member_sets}"
 
 group_db() {{
@@ -737,29 +737,44 @@ group_db() {{
 }}
 
 fill_members() {{
+    # $1 = changed: a refresh. Touch a set only when its members differ from
+    # the last fill, and report the change. Otherwise fill every set.
     [ -n "$MEMBER_SETS" ] || return 0
+    mkdir -p "$STATE/members"
     for pair in $MEMBER_SETS; do
         set=${{pair%%:*}}
         grp=${{pair#*:}}
         line=$(group_db group "$grp" | head -n1)
-        if [ -z "$line" ]; then
-            echo "$0: WARNING: group $grp not found, :@$grp matches no user" >&2
-            continue
+        uids=
+        if [ -n "$line" ]; then
+            gid=$(echo "$line" | cut -d: -f3)
+            uids=$(group_db passwd | awk -F: -v g="$gid" '$4 == g {{print $3}}')
+            for u in $(echo "$line" | cut -d: -f4 | tr , ' '); do
+                uid=$(id -u "$u" 2>/dev/null) && uids="$uids $uid"
+            done
         fi
-        gid=$(echo "$line" | cut -d: -f3)
-        uids=$(group_db passwd | awk -F: -v g="$gid" '$4 == g {{print $3}}')
-        for u in $(echo "$line" | cut -d: -f4 | tr , ' '); do
-            uid=$(id -u "$u" 2>/dev/null) && uids="$uids $uid"
-        done
         elems=$(for u in $uids; do echo "$u"; done | sort -un | tr '\\n' ',')
         elems=${{elems%,}}
+        last="$STATE/members/$set"
+        if [ "$1" = changed ]; then
+            # The set lives only in a started table.
+            nft list set {table} "$set" >/dev/null 2>&1 || continue
+            [ -f "$last" ] && [ "$(cat "$last")" = "$elems" ] && continue
+        fi
         # Replace the set in one transaction, so a refresh also drops users
         # who have left the group and the set is never seen half-filled.
-        {{
+        if {{
             echo "flush set {table} $set"
             [ -n "$elems" ] && echo "add element {table} $set {{ $elems }}"
-        }} | nft -f - 2>/dev/null || :
+        }} | nft -f - 2>/dev/null; then
+            echo "$elems" > "$last"
+            # A group that is gone leaves the set empty: it matches no user.
+            [ -n "$line" ] || echo "$0: WARNING: group $grp not found," \\
+                ":@$grp matches no user" >&2
+            [ "$1" = changed ] && echo "$0: :@$grp members now: ${{elems:-none}}"
+        fi
     done
+    return 0
 }}
 
 {extensions}
@@ -956,6 +971,11 @@ case "$1" in
         # a reload or a reboot restore.
         save_dynamic_sets
         ;;
+    refresh-members)
+        # Re-read the :@group memberships and update any set whose members
+        # changed, without touching the rest of the ruleset.
+        fill_members changed
+        ;;
     reroute)
         # Recompute routing for the current usable provider set, without
         # touching the ruleset. enable/disable and the link monitor use
@@ -983,7 +1003,7 @@ case "$1" in
         nft list table {table}
         ;;
     *)
-        echo "usage: $0 {{start|reload|restart|stop|clear|check|status}}" >&2
+        echo "usage: $0 {{start|reload|restart|stop|clear|check|status|refresh-members}}" >&2
         exit 2
         ;;
 esac

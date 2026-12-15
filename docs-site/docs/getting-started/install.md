@@ -198,7 +198,7 @@ state that drops new connections.
 | Compiler code | `/usr/share/shorewall-nft/` |
 | Configuration (yours, not owned by the package) | `/etc/shorewall`, `/etc/shorewall6` |
 | Compiled artifact, state, geoip | `/var/lib/shorewall-nft/` |
-| Services | `/usr/lib/systemd/system/shorewall.service`, `shorewall6.service`, `shorewall-lsm.service`, `shorewall-geoip-update.{service,timer}` |
+| Services | `/usr/lib/systemd/system/shorewall.service`, `shorewall6.service`, `shorewall-lsm.service`, `shorewall-geoip-update.{service,timer}`, `shorewall-refresh-members.{service,timer}` |
 
 The paths follow the FHS and match where the old Shorewall put things, so the
 drop-in stays a drop-in.

@@ -22,7 +22,7 @@ layout is the same across distros except where a distro forces otherwise.
 | Interpreter it runs under | /usr/bin/python3 |
 | Configuration | /etc/shorewall, /etc/shorewall6 (yours, not owned by the package) |
 | Compiled artifact, state, geoip | /var/lib/shorewall-nft/ |
-| Services | /usr/lib/systemd/system/shorewall.service, shorewall6.service, shorewall-lsm.service, shorewall-geoip-update.service, shorewall-geoip-update.timer |
+| Services | /usr/lib/systemd/system/shorewall.service, shorewall6.service, shorewall-lsm.service, shorewall-geoip-update.service, shorewall-geoip-update.timer, shorewall-refresh-members.service, shorewall-refresh-members.timer |
 | Man pages | /usr/share/man/man8/shorewall.8 (shorewall6.8 redirects to it), man5/shorewall-netmap.5 |
 
 The commands are thin POSIX-sh wrappers: they set PYTHONPATH to

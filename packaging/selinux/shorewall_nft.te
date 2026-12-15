@@ -1,4 +1,4 @@
-policy_module(shorewall_nft, 1.0.0)
+policy_module(shorewall_nft, 1.1.0)
 
 ########################################
 #
@@ -33,3 +33,14 @@ files_pid_filetrans(shorewall_t, shorewall_runtime_t, dir, "shorewall6-nft")
 
 # Anything created inside it (providers/, default.save, *.state) inherits the type.
 filetrans_pattern(shorewall_t, shorewall_runtime_t, shorewall_runtime_t, { dir file lnk_file })
+
+########################################
+#
+# Group membership for the :@group USER form.
+#
+# The firewall script reads group and user entries with getent at start and
+# reload, and shorewall refresh-members does so from its timer. With sssd or
+# LDAP that is a socket connection, not a file read. Grant the standard name
+# service access.
+#
+auth_use_nsswitch(shorewall_t)

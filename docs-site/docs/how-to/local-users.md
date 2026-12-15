@@ -44,12 +44,19 @@ a user whose primary group it is, or a program running under the group. When
 the firewall starts, shorewall-nft reads the members with `getent` and loads
 their user ids into an nftables set. The rules match against that set.
 
-Membership is read at start and at reload. After you add a user to a group or
-remove one, run:
+Membership is read at start and at reload, and by `shorewall refresh-members`.
+That command reads the group database again and updates only the sets whose
+members changed. The rest of the ruleset is left alone, so it is cheap. To run
+it every minute, enable the timer:
 
 ```text
-shorewall reload
+systemctl enable --now shorewall-refresh-members.timer
 ```
+
+A user who leaves the group can make no new connections after the next
+refresh. Connections already open stay open: conntrack does not record which
+user opened them. To cut a user off at once, end their sessions as well, for
+example with `loginctl terminate-user`.
 
 Groups from LDAP or sssd work when `getent group` lists their members. A user
 whose primary group comes from the directory is found only if `getent passwd`
