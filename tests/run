@@ -21,6 +21,7 @@ Usage: tests/run [CASE ...]   (default: all cases)
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 try:
@@ -90,9 +91,14 @@ def probe(case_dir, load):
         return None, f"bad sandbox output: {e}"
 
 
+# Live counters in tc output. One stray packet before the classes are
+# set up bumps direct_packets_stat, so it is not part of the config.
+TC_COUNTERS = re.compile(r"\bdirect_packets_stat \d+")
+
+
 def normalize_tc(text):
     """Whitespace-insensitive tc output for comparison."""
-    return "\n".join(" ".join(line.split())
+    return "\n".join(" ".join(TC_COUNTERS.sub("", line).split())
                      for line in sorted(text.splitlines()) if line.strip())
 
 
