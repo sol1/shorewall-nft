@@ -73,6 +73,7 @@ nav:
       - Logging: how-to/logging.md
       - Tracing a packet: how-to/tracing.md
       - Blacklisting: how-to/blacklisting.md
+      - Sets: how-to/sets.md
       - Multiple ISPs and failover: how-to/multi-isp.md
       - Port knocking: how-to/port-knocking.md
       - Traffic shaping: how-to/traffic-shaping.md
