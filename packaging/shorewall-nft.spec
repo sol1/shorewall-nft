@@ -1,5 +1,5 @@
 Name:           shorewall-nft
-Version:        0.4.6
+Version:        0.4.7
 Release:        1%{?dist}
 Summary:        Shorewall firewall compiler for nftables
 
@@ -227,6 +227,11 @@ exit 0
 %systemd_postun shorewall6-lite.service
 
 %changelog
+* Tue Dec 22 2026 Dave Kempe <dave@sol1.com.au> - 0.4.7-1
+- shorewall trace named a chain out, an nft keyword that nft 0.9 does not
+  take as a chain name, so it failed on Debian bullseye. The chains are now
+  trace_pre and trace_out.
+
 * Mon Dec 21 2026 Dave Kempe <dave@sol1.com.au> - 0.4.6-1
 - New shorewall trace command follows matching packets through the running
   ruleset with nft packet tracing, and names the configuration line or
