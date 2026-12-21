@@ -71,6 +71,7 @@ nav:
       - Rate limiting: how-to/rate-limiting.md
       - Local users and groups: how-to/local-users.md
       - Logging: how-to/logging.md
+      - Tracing a packet: how-to/tracing.md
       - Blacklisting: how-to/blacklisting.md
       - Multiple ISPs and failover: how-to/multi-isp.md
       - Port knocking: how-to/port-knocking.md

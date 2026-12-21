@@ -20,7 +20,9 @@ Options come before the command.
   `2` is full detail. This overrides `VERBOSITY` in shorewall.conf.
 
 `trace`, `debug`
-: Accepted for compatibility with Shorewall and ignored.
+: Accepted before another command for compatibility with Shorewall, and
+  ignored. `shorewall trace start` starts the firewall. `trace` on its own, or
+  followed by addresses, is the trace command below.
 
 ## Firewall lifecycle
 
@@ -57,6 +59,14 @@ Options come before the command.
 
 `monitor [fancy]`
 : A live view of the firewall. `fancy` is the full-screen variant.
+
+`trace [-n count] [-t seconds] [-v] [--raw] [--nft expression] [source [dest [proto [port]]]]`
+: Follow matching packets through the running ruleset. For each packet, show
+  the rules that acted on it and the rule or policy that decided it. `-n` stops
+  after that many packets and `-t` after that many seconds. `-v` shows every
+  step, and `--raw` shows the nft trace output unchanged. `--nft` takes any nft
+  match expression in place of the arguments. See
+  [Tracing a packet](../how-to/tracing.md).
 
 `version`
 : Print the shorewall-nft version and the nft version.
