@@ -1,5 +1,5 @@
 Name:           shorewall-nft
-Version:        0.4.5
+Version:        0.4.6
 Release:        1%{?dist}
 Summary:        Shorewall firewall compiler for nftables
 
@@ -227,6 +227,14 @@ exit 0
 %systemd_postun shorewall6-lite.service
 
 %changelog
+* Mon Dec 21 2026 Dave Kempe <dave@sol1.com.au> - 0.4.6-1
+- New shorewall trace command follows matching packets through the running
+  ruleset with nft packet tracing, and names the configuration line or
+  policy that decided each one. The trace table is removed when it ends.
+- A leading trace followed by another command is still the upstream global
+  option. iptrace and noiptrace point at shorewall trace.
+- New documentation pages on tracing a packet and on sets.
+
 * Wed Dec 16 2026 Dave Kempe <dave@sol1.com.au> - 0.4.5-1
 - The USER column accepts a comma list, as upstream has since 4.5.8. A list
   matches any of its entries; a leading ! matches none of them.

@@ -1,3 +1,14 @@
+shorewall-nft (0.4.6) unstable; urgency=medium
+
+  * New shorewall trace command follows matching packets through the running
+    ruleset with nft packet tracing, and names the configuration line or
+    policy that decided each one. The trace table is removed when it ends.
+  * A leading trace followed by another command is still the upstream global
+    option. iptrace and noiptrace point at shorewall trace.
+  * New documentation pages on tracing a packet and on sets.
+
+ -- Dave Kempe <dave@sol1.com.au>  Mon, 21 Dec 2026 15:53:25 +1100
+
 shorewall-nft (0.4.5) unstable; urgency=medium
 
   * The USER column accepts a comma list, as upstream has since 4.5.8. A list
