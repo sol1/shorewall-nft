@@ -72,6 +72,7 @@ nav:
       - Local users and groups: how-to/local-users.md
       - Logging: how-to/logging.md
       - Blacklisting: how-to/blacklisting.md
+      - Sets: how-to/sets.md
       - Multiple ISPs and failover: how-to/multi-isp.md
       - Port knocking: how-to/port-knocking.md
       - Traffic shaping: how-to/traffic-shaping.md

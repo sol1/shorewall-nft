@@ -54,6 +54,7 @@ DROP      net:+banned  all
 
 The daemon adds an address with `nft add element ip shorewall banned { 1.2.3.4 }`.
 Run `shorewall savesets` to snapshot the set so it survives a reload or reboot.
+See [Sets](sets.md) for how sets are declared and kept.
 
 ## See also
 

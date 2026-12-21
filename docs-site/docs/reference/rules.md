@@ -107,7 +107,7 @@ Both `SOURCE` and `DEST` accept more than a bare zone name.
 : An address range.
 
 `zone:+setname`
-: Members of an ipset.
+: Members of a set. See [Sets](../how-to/sets.md).
 
 `zone:~MAC`
 : A source MAC address.
