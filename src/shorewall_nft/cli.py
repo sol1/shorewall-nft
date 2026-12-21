@@ -1198,6 +1198,69 @@ def cmd_refresh_members(args, family):
     return _run_script(script, "refresh-members")
 
 
+def cmd_trace(args, family):
+    """Trace matching packets through the running ruleset and show, for
+    each one, the rules that acted on it and the configuration line or
+    policy that decided it. A wrapper for nft's own packet tracing."""
+    from . import trace
+    usage = ("usage: shorewall trace [-n count] [-t seconds] [-v] [--raw] "
+             "[--nft expression] [source [dest [proto [port]]]]")
+    count = timeout = 0
+    verbose = raw = False
+    expr = None
+    pos = []
+    it = iter(args)
+    try:
+        for a in it:
+            if a == "-n":
+                count = int(next(it))
+            elif a == "-t":
+                timeout = float(next(it))
+            elif a == "-v":
+                verbose = True
+            elif a == "--raw":
+                raw = True
+            elif a == "--nft":
+                expr = next(it)
+            elif a.startswith("-") and a not in ("-",):
+                raise ValueError(a)
+            else:
+                pos.append(a)
+    except (StopIteration, ValueError):
+        print(usage, file=sys.stderr)
+        return 2
+    if count < 0 or timeout < 0 or len(pos) > 4:
+        print(usage, file=sys.stderr)
+        return 2
+    try:
+        if expr is not None:
+            if pos:
+                raise trace.TraceError("give either --nft or source, dest, "
+                                       "proto and port, not both")
+            if "\n" in expr or not expr.strip():
+                raise trace.TraceError("--nft needs one nft match expression")
+            match = expr.strip()
+        else:
+            match = trace.build_match(family, *pos)
+        if not match:
+            raise trace.TraceError(
+                "give a source, a destination, a protocol or --nft; tracing "
+                "every packet would flood the output")
+        confdir = _confdir(family)
+        zones = ()
+        try:
+            from .compile import load
+            zones = [z.name for z in load(confdir, family).zones]
+        except Exception:  # noqa: BLE001 - the trace works without zones
+            pass
+        ctx = trace.Context(confdir, zones)
+        return trace.run(family, match, ctx, count=count, timeout=timeout,
+                         verbose=verbose, raw=raw)
+    except trace.TraceError as e:
+        print(f"shorewall-nft: {e}", file=sys.stderr)
+        return 1
+
+
 def _compat_report(confdir):
     """List the config files present and their support state. Returns
     (lines, unsupported_present)."""
@@ -1974,8 +2037,8 @@ NOT_IMPLEMENTED = {
     "logwatch": "log analysis",
     "hits": "log analysis",
     "dump": "diagnostic dump",
-    "iptrace": "packet tracing (use nft monitor trace)",
-    "noiptrace": "packet tracing",
+    "iptrace": "iptables tracing; use shorewall trace",
+    "noiptrace": "iptables tracing; use shorewall trace",
     "refresh": "chain refresh",
     "update": "configuration update",
     "export": "remote export",
@@ -2373,6 +2436,10 @@ _HELP_GROUPS = [
          "Show the ruleset, or capabilities, zones, routing or connections."),
         (["monitor"], "[fancy]",
          "A live view of the firewall; fancy is the full-screen variant."),
+        (["trace"], "[-n count] [-t seconds] [-v] [--raw] [--nft expr] "
+                    "[source [dest [proto [port]]]]",
+         "Follow matching packets through the ruleset and show what decided "
+         "them."),
         (["version"], "",
          "Print the shorewall-nft version and the nft version."),
     ]),
@@ -2505,6 +2572,7 @@ VERBS = {
     "iprange": cmd_iprange,
     "savesets": cmd_savesets,
     "refresh-members": cmd_refresh_members,
+    "trace": cmd_trace,
     "geoip-update": cmd_geoip_update,
     "migrate": cmd_migrate,
     "remote-start": cmd_remote_start,
@@ -2518,6 +2586,17 @@ VERBS = {
 }
 
 
+def _global_trace(argv):
+    """Whether a leading 'trace' is upstream's global option (shorewall
+    trace start) rather than the trace command (shorewall trace 10.0.0.1).
+    It is the option when a command follows it, after any -v/-q flags."""
+    for a in argv[1:]:
+        if re.fullmatch(r"-[qv]\d*", a):
+            continue
+        return a in VERBS or a in NOT_IMPLEMENTED
+    return False
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     family = _family()
@@ -2525,7 +2604,8 @@ def main(argv=None):
     # debug are accepted and ignored; -v/-q/-vN set the progress verbosity.
     vflags = []
     help_flag = False
-    while argv and (argv[0] in ("trace", "debug", "-h", "--help")
+    while argv and (argv[0] in ("debug", "-h", "--help")
+                    or (argv[0] == "trace" and _global_trace(argv))
                     or re.fullmatch(r"-[qv]\d*", argv[0])):
         a = argv.pop(0)
         if a in ("-h", "--help"):

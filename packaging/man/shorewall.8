@@ -43,7 +43,12 @@ in
 .BR shorewall.conf (5).
 .TP
 .BR trace ", " debug
-Accepted for compatibility with Shorewall and ignored.
+Accepted before another command for compatibility with Shorewall, and
+ignored.
+.B shorewall trace start
+starts the firewall.
+.B trace
+on its own, or followed by addresses, is the trace command.
 .SH COMMANDS
 .TP
 .B init \fR[\fItopology\fR]
@@ -130,6 +135,34 @@ is a refreshing text screen;
 .B monitor fancy
 is a full-screen view that uses an optional library the package does not
 depend on.
+.TP
+.B trace \fR[\fB-n \fIcount\fR] [\fB-t \fIseconds\fR] [\fB-v\fR] [\fB--raw\fR] [\fB--nft \fIexpression\fR] [\fIsource\fR [\fIdest\fR [\fIproto\fR [\fIport\fR]]]]
+Follow matching packets through the running ruleset, using nftables packet
+tracing. For each packet, print the rules that acted on it and the
+configuration line or policy that decided it. The source and dest are
+addresses or networks, or
+.B all
+for any. The trace adds a table of its own and removes it when the trace ends.
+.B -n
+stops after
+.I count
+packets and
+.B -t
+after
+.I seconds.
+.B -v
+shows every chain and rule the packet visited, and
+.B --raw
+prints the output of
+.B nft monitor trace
+unchanged.
+.B --nft
+takes an nft match expression in place of the source, dest, proto and port.
+A leading
+.B trace
+followed by another command is the upstream global option and is ignored, so
+.B shorewall trace start
+still starts the firewall.
 .TP
 .B show\fR, \fBlist\fR, \fBls
 Show parts of the running configuration in nft syntax.
