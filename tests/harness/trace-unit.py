@@ -85,6 +85,13 @@ for family, match in ((4, "ip saddr 10.0.0.1 meta l4proto tcp tcp dport 22"),
     check(f"trace table loads, family {family}", r.returncode == 0,
           r.stderr.strip()[-200:])
 
+# nft before 1.0 takes no keyword as a chain name, and "out" is one. A newer
+# nft here would not catch that, so keep the names clear of the keywords.
+import re  # noqa: E402
+names = re.findall(r"chain (\S+) \{", trace.table_text(4, "t", ""))
+check("trace chain names are not nft keywords",
+      names and all("_" in n for n in names), names)
+
 # --- the leading trace word -------------------------------------------------
 
 for argv, want in [(["trace", "start"], True),
@@ -117,10 +124,10 @@ def events(text):
 
 
 fwd_drop = f"""
-trace id aa ip {T} pre packet: {PKT}
-trace id aa ip {T} pre rule ip saddr 10.2.0.1 meta nftrace set 1 (verdict continue)
-trace id aa ip {T} pre verdict continue
-trace id aa ip {T} pre policy accept
+trace id aa ip {T} trace_pre packet: {PKT}
+trace id aa ip {T} trace_pre rule ip saddr 10.2.0.1 meta nftrace set 1 (verdict continue)
+trace id aa ip {T} trace_pre verdict continue
+trace id aa ip {T} trace_pre policy accept
 trace id aa ip shorewall mangle_prerouting packet: {PKT}
 trace id aa ip shorewall mangle_prerouting rule meta mark set ct mark & 0x000000ff (verdict continue)
 trace id aa ip shorewall mangle_prerouting verdict continue
