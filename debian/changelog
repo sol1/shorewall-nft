@@ -1,3 +1,19 @@
+shorewall-nft (0.4.8) unstable; urgency=medium
+
+  * New NFLOG and NFLOG(group,size,threshold) log levels, as upstream, after
+    a rule's action, in the policy, on maclist entries and in
+    TCP_FLAGS_LOG_LEVEL. They become nft log group with snaplen and
+    queue-threshold. ULOG is logged through NFLOG.
+  * Log levels take every upstream form: warning, error and panic, the
+    numbers 0 to 7, none, and LOG options as nft log flags. An unknown level
+    is an error at its line.
+  * LOG:level and NFLOG(group) work as actions that log and continue.
+  * A maclist entry's log level is logged.
+  * shorewall check no longer blames the kernel when nft cannot parse the
+    generated ruleset.
+
+ -- Dave Kempe <dave@sol1.com.au>  Wed, 23 Dec 2026 08:37:54 +1100
+
 shorewall-nft (0.4.7) unstable; urgency=medium
 
   * shorewall trace named a chain out, an nft keyword that nft 0.9 does not

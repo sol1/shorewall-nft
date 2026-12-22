@@ -1,5 +1,5 @@
 Name:           shorewall-nft
-Version:        0.4.7
+Version:        0.4.8
 Release:        1%{?dist}
 Summary:        Shorewall firewall compiler for nftables
 
@@ -227,6 +227,19 @@ exit 0
 %systemd_postun shorewall6-lite.service
 
 %changelog
+* Wed Dec 23 2026 Dave Kempe <dave@sol1.com.au> - 0.4.8-1
+- New NFLOG and NFLOG(group,size,threshold) log levels, as upstream, after
+  a rule's action, in the policy, on maclist entries and in
+  TCP_FLAGS_LOG_LEVEL. They become nft log group with snaplen and
+  queue-threshold. ULOG is logged through NFLOG.
+- Log levels take every upstream form: warning, error and panic, the
+  numbers 0 to 7, none, and LOG options as nft log flags. An unknown level
+  is an error at its line.
+- LOG:level and NFLOG(group) work as actions that log and continue.
+- A maclist entry's log level is logged.
+- shorewall check no longer blames the kernel when nft cannot parse the
+  generated ruleset.
+
 * Tue Dec 22 2026 Dave Kempe <dave@sol1.com.au> - 0.4.7-1
 - shorewall trace named a chain out, an nft keyword that nft 0.9 does not
   take as a chain name, so it failed on Debian bullseye. The chains are now
