@@ -8,6 +8,7 @@ import sys
 
 from . import capabilities, macros, valid
 from .errors import ConfigError
+from .loglevel import checked as check_level
 from .model import (AcctRule, DnatRule, HelperRule, InBandwidth, Interface,
                     OutBandwidth,
                     MangleRule,
@@ -97,6 +98,8 @@ TCPFLAGS_BAD = [
 
 TERMINAL = {"ACCEPT", "DROP", "REJECT"}
 QUEUE_ACTIONS = {"QUEUE", "NFQUEUE"}
+# Actions that log the packet and go on to the next rule.
+LOG_ACTIONS = {"LOG", "NFLOG", "ULOG"}
 
 SECTIONS = ("ALL", "ESTABLISHED", "RELATED", "INVALID", "UNTRACKED", "NEW")
 
@@ -369,6 +372,7 @@ def parse_policy(path, variables, zones=None):
         # accept a form upstream refuses.
         if ":" in loglevel:
             raise line.error(f"invalid policy log level {loglevel!r}")
+        loglevel = check_level(loglevel, line, "policy log level")
         rate = cols[4] if len(cols) > 4 and cols[4] != "-" else ""
         connlimit = cols[5] if len(cols) > 5 and cols[5] != "-" else ""
         if connlimit:
@@ -434,6 +438,10 @@ def _expand_action(line, name, param, src, dst, proto, dport, sport,
         return zone, addr or inv_addr
 
     if name in TERMINAL:
+        return [Rule(action=name, source=src[0], dest=dst[0],
+                     saddr=src[1], daddr=dst[1],
+                     proto=proto, dport=dport, sport=sport, origin=origin)]
+    if name in LOG_ACTIONS:
         return [Rule(action=name, source=src[0], dest=dst[0],
                      saddr=src[1], daddr=dst[1],
                      proto=proto, dport=dport, sport=sport, origin=origin)]
@@ -891,7 +899,7 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
         m = ACTION_RE.match(cols[0])
         if not m:
             raise line.error(f"cannot parse action {cols[0]}")
-        loglevel = (m.group("loglevel") or "").lower()
+        loglevel = check_level(m.group("loglevel") or "", line)
         logtag = m.group("logtag") or ""
         mod = m.group("mod") or ""
         name = m.group("name")
@@ -1017,6 +1025,22 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
         if col(14):
             raise line.error("rules HELPER column not supported yet")
         param = m.group("param") or m.group("sparam")
+        # LOG logs the packet and goes on to the next rule; it needs a level.
+        # NFLOG(group,size,threshold) is the same with an NFLOG level, as
+        # upstream's NFLOG action. ULOG is the old name for it.
+        if name in LOG_ACTIONS:
+            if name == "LOG":
+                if param:
+                    raise line.error("LOG takes no parameter; give the level "
+                                     "after a colon, as in LOG:info")
+                if not loglevel:
+                    raise line.error("LOG needs a log level, as in LOG:info")
+            else:
+                if m.group("loglevel"):
+                    raise line.error(f"{name} takes no log level; give the "
+                                     f"group in parentheses, as in {name}(1)")
+                loglevel = check_level(f"{name}({param})" if param else name,
+                                       line)
         # The INLINE action is a raw nft passthrough. INLINE(verdict)
         # supplies the verdict and the inline part is extra matches;
         # bare INLINE means the inline part is the whole rule body.
@@ -1975,7 +1999,8 @@ def parse_maclist(path, variables, interfaces):
         addresses = cols[3] if len(cols) > 3 and cols[3] != "-" else ""
         if not mac and not addresses:
             raise line.error("maclist entry needs a MAC or an address")
-        out.append({"disposition": disp, "loglevel": level.lower(),
+        out.append({"disposition": disp,
+                    "loglevel": check_level(level, line, "maclist log level"),
                     "interface": logical.get(cols[1], cols[1]),
                     "mac": mac, "addresses": addresses,
                     "origin": f"{os.path.basename(line.path)}:{line.lineno}"})

@@ -25,7 +25,7 @@ These are read and acted on.
 | TC_ENABLED | Internal or Simple selects the shaping model; No disables it. |
 | TC_PRIOMAP | The TOS to band map of simple shaping's prio qdisc: 16 entries, each a band 1 to 3. Empty is upstream's default. |
 | DOCKER, DOCKER_BRIDGE | Docker coexistence. |
-| TCP_FLAGS_LOG_LEVEL | Log level for the tcp-flags check. |
+| TCP_FLAGS_LOG_LEVEL | Log level for the tcpflags and nosmurfs checks. NFLOG(...) logs to a netlink group. |
 | ADMINISABSENTMINDED | Affects the stopped-state policy. |
 | REQUIRE_IPSETS | Yes (default): an unsupported ipset is a compile error. No: warn and skip it, so one odd set does not fail the whole ruleset. |
 | REQUIRE_SECURE_CONFIG | No (default): warn if /etc/shorewall is group- or world-writable, or (when run as root) not owned by root. Yes: make it a compile error. A less-privileged user who can edit the config can have their input run as root at start. This is a shorewall-nft addition; upstream did not check. |
@@ -70,7 +70,9 @@ LOGTAGONLY, LOGALLNEW, LOG_BACKEND, LOG_VERBOSITY, USE_NFLOG_SIZE,
 VERBOSE_MESSAGES, and the per-feature *_LOG_LEVEL settings
 (BLACKLIST_LOG_LEVEL, RELATED_LOG_LEVEL,
 UNTRACKED_LOG_LEVEL, MACLIST_LOG_LEVEL, RPFILTER_LOG_LEVEL,
-SFILTER_LOG_LEVEL, SMURF_LOG_LEVEL, TCP_FLAGS_LOG_LEVEL as a level).
+SFILTER_LOG_LEVEL, SMURF_LOG_LEVEL). LOG_BACKEND and USE_NFLOG_SIZE pick
+the iptables logger and an option name; nftables chooses the logger from
+the level, so NFLOG(...) needs neither.
 
 Compile-time and cosmetic: OPTIMIZE, OPTIMIZE_ACCOUNTING, AUTOMAKE,
 AUTOCOMMENT, EXPAND_POLICIES, RENAME_COMBINED, TRACK_RULES, COMPLETE,

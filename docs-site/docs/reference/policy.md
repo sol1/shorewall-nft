@@ -20,7 +20,8 @@ rules open the few things you allow against it.
 : What to do with traffic this line matches. See below.
 
 `LOGLEVEL`
-: Log matched traffic at this level, such as `info`. Leave it as `-` for no log.
+: Log matched traffic at this level, such as `info`, or hand it to ulogd with
+  `NFLOG(group)`. Leave it as `-` for no log. See [Logging](../how-to/logging.md).
 
 `RATE`
 : Rate-limit new connections this policy matches.

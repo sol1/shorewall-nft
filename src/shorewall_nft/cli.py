@@ -301,10 +301,20 @@ def _kernel_requirements():
     ]
 
 
-def _kernel_hint(out=None):
+def _kernel_hint(out=None, nft_error=""):
     """Explain a failed load. nft rejecting a well-formed ruleset is usually a
     kernel missing a feature or module it needs, which otherwise reads as a bare
-    nft error. BillK on shorewall-users could not connect the two."""
+    nft error. BillK on shorewall-users could not connect the two. A syntax
+    error is not the kernel: it came from inline nft text in the config, or
+    from the compiler."""
+    if re.search(r"Error: (syntax error|invalid|unknown|unexpected)",
+                 nft_error):
+        print("nft could not parse the generated ruleset. If the line above "
+              "came from inline nft text in the configuration (after ; or "
+              ";;), fix it there. Otherwise this is a shorewall-nft bug; "
+              "please report it with the error above.",
+              file=out or sys.stderr)
+        return
     print("The ruleset did not load. This usually means the kernel is missing "
           "a feature or module the configuration needs, not a configuration "
           "error. Run 'shorewall show capabilities' to see what this kernel "
@@ -328,7 +338,7 @@ def cmd_check(args, family):
             print(nft.stderr, file=sys.stderr)
             print("   ERROR: nft rejected the generated ruleset",
                   file=sys.stderr)
-            _kernel_hint()
+            _kernel_hint(nft_error=nft.stderr)
             return 1
         print(f"Shorewall configuration verified in {confdir}")
         return 0
