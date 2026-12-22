@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass
 
 from .errors import ConfigError
+from .loglevel import checked as check_level
 from .reader import read_file, split_columns
 
 MACRO_DIR = os.path.join(os.path.dirname(__file__), "data", "macros")
@@ -27,11 +28,12 @@ MAX_DEPTH = 10
 
 # The ACTION column grammar shared by rules-file lines and action-file body
 # lines: a name, an optional -/+/! modifier, an optional (param) or /sparam,
-# and an optional :loglevel[:tag] suffix. parsers.py uses this one rather
+# and an optional :loglevel[:tag] suffix. The level may carry arguments,
+# as in NFLOG(1,0,1) or info(uid). parsers.py uses this one rather
 # than defining its own, since macros.py has no dependency the other way.
 ACTION_RE = re.compile(r"^(?P<name>[A-Za-z]\w*)(?P<mod>[-+!])?"
                        r"(\((?P<param>[^)]*)\)|/(?P<sparam>[\w!]+))?"
-                       r"(:(?P<loglevel>\w+)(:(?P<logtag>[\w.-]+))?)?$")
+                       r"(:(?P<loglevel>\w+(\([\w,-]*\))?!?)(:(?P<logtag>[\w.-]+))?)?$")
 
 # SetEvent/ResetEvent/IfEvent, the native event actions. Upstream spells
 # them mixed-case; the uppercase form is also accepted, matching how
@@ -163,7 +165,7 @@ def _parse_event_action_param(text, default, line, label):
         raise _err(line, f"{label} action must be ACCEPT, DROP, REJECT, "
                    f"COUNT, LOG or an A_ audit variant, not {disp!r} (a "
                    "nested action or macro name is not supported yet)")
-    return disp, audit, loglevel.lower(), logtag
+    return disp, audit, check_level(loglevel, line), logtag
 
 
 def parse_event(name, param, line):

@@ -9,7 +9,7 @@ stays readable to Shorewall users.
 import re
 import sys
 
-from . import capabilities
+from . import capabilities, loglevel
 from .errors import ConfigError
 from .model import Policy
 
@@ -793,6 +793,9 @@ def _connlimit_match(connlimit):
 
 
 def _verdict(action, param=""):
+    # LOG and NFLOG log the packet and go on to the next rule.
+    if action in ("LOG", "NFLOG", "ULOG"):
+        return ""
     if action == "QUEUE":
         return "queue"
     if action == "NFQUEUE":
@@ -1265,9 +1268,10 @@ class Emitter:
         if policy.connlimit:
             gate.append(_connlimit_match(policy.connlimit))
         gate = (" ".join(gate) + " ") if gate else ""
-        if policy.loglevel:
-            self.out(f'{gate}log prefix "shorewall:{chain}:{policy.policy}:" '
-                     f"level {policy.loglevel.lower()}", 2)
+        log = loglevel.statement(f"shorewall:{chain}:{policy.policy}:",
+                                 policy.loglevel)
+        if log:
+            self.out(f"{gate}{log}".strip(), 2)
         if policy.policy in ("ACCEPT", "DROP", "REJECT", "QUEUE", "NFQUEUE"):
             verdict = _verdict(policy.policy, policy.param)
             if self.counters and policy.policy in ("DROP", "REJECT"):
@@ -1346,15 +1350,16 @@ class Emitter:
         if hook == "forward":
             self._docker_coexist()
         self._dispatch(hook)
-        level = self._hook_loglevel(hook)
-        if level:
-            self.out(f'log prefix "shorewall:{hook}:DROP:" level {level}', 2)
+        log = loglevel.statement(f"shorewall:{hook}:DROP:",
+                                 self._hook_loglevel(hook))
+        if log:
+            self.out(log.strip(), 2)
         self.out("}", 1)
         self.out("")
 
     def _hook_loglevel(self, hook):
         levels = [p.loglevel for p in self.cfg.policies if p.loglevel]
-        return levels[0].lower() if levels else "info"
+        return levels[0] if levels else "info"
 
     def _dhcp(self, hook):
         match = {"input": "iifname", "output": "oifname"}.get(hook)
@@ -1626,8 +1631,8 @@ class Emitter:
         log = ""
         if rule.loglevel:
             tag = f"{rule.logtag}:" if rule.logtag else ""
-            log = (f'log prefix "shorewall:{chain}:{rule.action}:{tag}" '
-                   f"level {rule.loglevel} ")
+            log = loglevel.statement(
+                f"shorewall:{chain}:{rule.action}:{tag}", rule.loglevel)
         elif rule.audit:
             log = "log level audit "
         ipkw = "ip6" if self.cfg.family == 6 else "ip"
@@ -1643,10 +1648,10 @@ class Emitter:
                 self.out(f"{match} {auth} accept{comment}".strip(), 2)
             return
         if rule.event:
-            (kind, name, disp, audit, loglevel, logtag, side, duration,
+            (kind, name, disp, audit, level, logtag, side, duration,
              hitcount, rate, command, reap, logword) = rule.event
             side_kw = "saddr" if side == "src" else "daddr"
-            tail = self._event_verdict_stmt(chain, disp, audit, loglevel,
+            tail = self._event_verdict_stmt(chain, disp, audit, level,
                                             logtag, logword)
             for match in matches:
                 m = with_state(match)
@@ -1717,8 +1722,10 @@ class Emitter:
                 self.out(f"{m} {detect} {verdict}{comment}".strip(), 2)
                 self.out(f"{m} accept{comment}".strip(), 2)
                 continue
-            self.out(f"{with_state(match)} {extra}{log}{helper}{verdict}"
-                     f"{comment}".strip(), 2)
+            # LOG and NFLOG have no verdict, so the log statement ends the
+            # rule.
+            body = f"{with_state(match)} {extra}{log}{helper}{verdict}"
+            self.out(f"{body.rstrip()}{comment}".strip(), 2)
 
     def _emit_invalid_disposition(self):
         """Emit the implicit terminal rule at the end of INVALID rules.
@@ -1819,17 +1826,16 @@ class Emitter:
         if needed:
             self.out("")
 
-    def _event_verdict_stmt(self, chain, disp, audit, loglevel, logtag,
+    def _event_verdict_stmt(self, chain, disp, audit, level, logtag,
                             logword):
         """The log-prefix and verdict for an event action's own disposition.
         COUNT (the doc's no-op action) has no verdict at all; the packet
         falls through to the next rule, matching upstream."""
         log = ""
-        if loglevel:
+        if level:
             tag = f"{logtag}:" if logtag else ""
             word = logword or disp
-            log = (f'log prefix "shorewall:{chain}:{word}:{tag}" '
-                   f"level {loglevel} ")
+            log = loglevel.statement(f"shorewall:{chain}:{word}:{tag}", level)
         elif audit:
             log = "log level audit "
         verdict = "" if disp == "COUNT" else _verdict(disp)
@@ -2393,7 +2399,9 @@ class Emitter:
             if m["addresses"]:
                 parts.append(f"{ipkw} saddr {_addr_set(m['addresses'])}")
             comment = f' comment "{m["origin"]}"' if m["origin"] else ""
-            self.out(" ".join(parts) + f" {verdict[m['disposition']]}"
+            log = loglevel.statement(f"shorewall:maclist:{m['disposition']}:",
+                                     m["loglevel"])
+            self.out(" ".join(parts) + f" {log}{verdict[m['disposition']]}"
                      + comment, 2)
         # The configured disposition for any maclist-interface packet
         # that matched no ACCEPT. Only maclist interfaces reach here.
@@ -2478,12 +2486,14 @@ class Emitter:
             self.out("ct state established return", 2)
             self.out(f"fib saddr . iif oif missing {verdict}", 2)
             self.out("}", 1)
-        level = self.cfg.variables.get("TCP_FLAGS_LOG_LEVEL", "info").lower()
+        level = self.cfg.variables.get("TCP_FLAGS_LOG_LEVEL", "info")
         if self._nosmurfs_ifaces():
             ipkw = "ip6" if self.cfg.family == 6 else "ip"
             self.out("")
             self.out("chain smurflog {", 1)
-            self.out(f'log prefix "shorewall smurfs " level {level}', 2)
+            log = loglevel.statement("shorewall smurfs ", level)
+            if log:
+                self.out(log.strip(), 2)
             self.out("drop", 2)
             self.out("}", 1)
             self.out("")
@@ -2499,7 +2509,9 @@ class Emitter:
         if self._tcpflags_ifaces():
             self.out("")
             self.out("chain logflags {", 1)
-            self.out(f'log prefix "shorewall logflags " level {level}', 2)
+            log = loglevel.statement("shorewall logflags ", level)
+            if log:
+                self.out(log.strip(), 2)
             self.out("drop", 2)
             self.out("}", 1)
             self.out("")

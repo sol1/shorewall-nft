@@ -69,8 +69,15 @@ A macro
 A user action
 : An action you define, from [actions](configuration-files.md).
 
-`LOG`, `NFLOG`, `QUEUE`, `NFQUEUE`
-: Log the traffic, or hand it to a userspace program.
+`LOG:level`, `NFLOG(group)`
+: Log the traffic and go on to the next rule. `LOG` needs a level. `NFLOG` hands
+  the packet to a logging daemon such as ulogd. See [Logging](../how-to/logging.md).
+
+`QUEUE`, `NFQUEUE`
+: Hand the traffic to a userspace program.
+
+Any action may be followed by `:level` to log what it matches, as `DROP:info` or
+`DROP:NFLOG(1)`.
 
 ## Sections
 

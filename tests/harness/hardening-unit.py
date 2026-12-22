@@ -529,7 +529,7 @@ text = render(cfg)
  else bad)("emit: a negated protocol with a port is a config error")
 
 # An unknown verdict/disposition is a config error, not a KeyError.
-(ok if raises_config_error(lambda: _verdict("LOG"))
+(ok if raises_config_error(lambda: _verdict("NOSUCH"))
  else bad)("emit: an unknown verdict is a config error, not KeyError")
 
 # mangle MARK cannot be negated; snat/masq/nat interfaces are validated.
