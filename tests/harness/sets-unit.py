@@ -167,7 +167,13 @@ nft add element $fam shorewall implicit "{ $net }"
 echo "added=$(els)"
 "$fw" reload >/dev/null
 echo "reloaded=$(els)"
-nft delete element $fam shorewall implicit "{ $a2 }"
+# Taking one address out of a merged range works only on a recent nft; an
+# older one answers "interval not found in set". Report which, do not stop.
+if nft delete element $fam shorewall implicit "{ $a2 }" 2>/dev/null; then
+    echo "removed=yes"
+else
+    echo "removed=no"
+fi
 echo "deleted=$(els)"
 "$fw" stop >/dev/null
 echo "stopped=$(els)"
@@ -210,7 +216,8 @@ else:
                       (r.stdout + r.stderr)[-400:])
                 continue
             # nft lists a set in address order, so compare as sets.
-            got = {k: (frozenset(v.split(",")) if k != "overlap" else v)
+            got = {k: (frozenset(v.split(","))
+                       if k not in ("overlap", "removed") else v)
                    for k, v in got.items()}
             three = frozenset((a1, a2, a3, net))
             two = frozenset((a1, a3, net))
@@ -220,13 +227,20 @@ else:
                 check(f"{label}: every element survives a reload unmerged",
                       got["reloaded"] == three, got["reloaded"])
                 check(f"{label}: one adjacent address is removable alone",
-                      got["deleted"] == two, got["deleted"])
+                      got["removed"] == "yes" and got["deleted"] == two,
+                      (got["removed"], got["deleted"]))
                 check(f"{label}: an overlapping element is rejected",
                       got["overlap"] == "rejected", got["overlap"])
+            elif got["added"] == three:
+                # An older nft (1.0.2, as on Ubuntu 22.04) merges only the
+                # elements of one command, so separate adds stay separate and
+                # a later overlap is refused whatever the set says. The
+                # declaration is checked above; there is no merging to see.
+                print(f"SKIP {label}: this nft does not merge across "
+                      "commands")
             else:
                 check(f"{label}: adjacent addresses are merged",
-                      got["added"] != three and a2 not in got["added"],
-                      got["added"])
+                      a2 not in got["added"], got["added"])
                 check(f"{label}: an overlapping element is absorbed",
                       got["overlap"] == "accepted", got["overlap"])
             check(f"{label}: the elements survive stop and start",
