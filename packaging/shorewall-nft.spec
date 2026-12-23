@@ -1,5 +1,5 @@
 Name:           shorewall-nft
-Version:        0.4.8
+Version:        0.4.9
 Release:        1%{?dist}
 Summary:        Shorewall firewall compiler for nftables
 
@@ -227,6 +227,36 @@ exit 0
 %systemd_postun shorewall6-lite.service
 
 %changelog
+* Wed Dec 23 2026 Lindsay Harvey <lindsay@sol1.com.au> - 0.4.9-1
+- The stock conntrack file is installed, for IPv4 and IPv6, and attaches
+  the connection tracking helpers (FTP, SIP, TFTP and the rest) as upstream
+  does. AUTOHELPERS defaults to Yes when unset, as upstream; it was No.
+  HELPERS is honored. An existing configuration that gains the file is
+  told so; set AUTOHELPERS=No to keep helpers off.
+- shorewall start, restart and reload load the NAT module of each helper
+  in use (nf_nat_sip, nf_nat_ftp and the like). Without it a NATed SIP or
+  FTP session was tracked but not translated.
+- The conntrack file takes the SOURCE, DEST and SPORT columns and a PROTO
+  list. A FORMAT 3 entry with no chain suffix means PREROUTING, as upstream.
+- The rules HELPER column is accepted. The SIP, FTP, TFTP, SANE, SNMP and
+  Amanda macros compile with AUTOHELPERS=No; they failed with "extra
+  columns not supported yet". A rule's helper follows the rule's protocol,
+  so sip works over tcp.
+- The h323 helpers RAS and Q.931 are no longer dropped: the capability
+  probed a helper name that does not exist.
+- New NFT_DYNAMIC_SET_AUTO_MERGE setting, default No. A dynamic interval
+  set, one another program fills, no longer merges adjacent and overlapping
+  elements, so each stays removable on its own and Knocknoc can manage the
+  set. nft then rejects an overlapping element. Yes restores merging. Sets
+  filled from the ipsets file still merge.
+- A set a rule names that the ipsets file does not define takes the
+  timeout flag, with no default lifetime, so each element may be added
+  with its own. When saved sets are loaded, the time since they were
+  saved is taken off each element's remaining lifetime, and an element
+  that has expired is not restored.
+- New documentation pages on the conntrack file and on connection
+  tracking helpers.
+
 * Wed Dec 23 2026 Dave Kempe <dave@sol1.com.au> - 0.4.8-1
 - New NFLOG and NFLOG(group,size,threshold) log levels, as upstream, after
   a rule's action, in the policy, on maclist entries and in
