@@ -1,5 +1,5 @@
 Name:           shorewall-nft
-Version:        0.4.9
+Version:        0.4.10
 Release:        1%{?dist}
 Summary:        Shorewall firewall compiler for nftables
 
@@ -227,6 +227,26 @@ exit 0
 %systemd_postun shorewall6-lite.service
 
 %changelog
+* Wed Dec 23 2026 Lindsay Harvey <lindsay@sol1.com.au> - 0.4.10-1
+- The conntrack file takes NOTRACK and CT:notrack, which exempt a packet
+  from connection tracking, DROP, which discards it before tracking, and
+  LOG and NFLOG. They were refused with "notrack rules not supported
+  yet". NOTRACK, DROP and CT:helper take a log level.
+- ?FORMAT 1 and 2 conntrack files are read: SOURCE names a zone, with
+  all and all-. A file with no ?FORMAT line is FORMAT 1, as upstream,
+  unless its entries begin CT:, which are read as before.
+- The conntrack USER column is matched in the output chain. PROTO takes
+  tcp:syn and tcp:all; a CT entry on tcp matches the SYN alone unless it
+  says tcp:all, as upstream. CT:ctevents and the ctevents helper option
+  are honored. expevents, IPTABLES() and the SWITCH column are refused
+  with the reason.
+- NOTRACK and DROP in stoppedrules take effect. NOTRACK was skipped
+  without a message and DROP was an error.
+- A $FW entry in stoppedrules works. It became a match on an address
+  named after the firewall zone. The stoppedrules SPORT column, which
+  was ignored, is matched.
+- New documentation page on bypassing connection tracking.
+
 * Wed Dec 23 2026 Lindsay Harvey <lindsay@sol1.com.au> - 0.4.9-1
 - The stock conntrack file is installed, for IPv4 and IPv6, and attaches
   the connection tracking helpers (FTP, SIP, TFTP and the rest) as upstream
