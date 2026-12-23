@@ -123,13 +123,15 @@ sets, _ = parse_ipset_str("create timeout hash:ip\n")
 sets, _ = parse_ipset_str("create foo hash:ip timeout 300\n")
 (ok if sets["foo"].timeout == 300 else bad)("ipsets: a good timeout parses")
 
-# --- an externally filled set is an interval set with auto-merge (#6) ---
+# --- an externally filled set is an interval set (#6); it does not merge
+# its elements unless NFT_DYNAMIC_SET_AUTO_MERGE=Yes (see sets-unit.py) ---
 cfg = load(os.path.join(REPO, "tests/corpus/0039-ipset-dynamic/config"), 4)
 text = render(cfg)
 i = text.find("set knoc_ssh {")
 decl = text[i:i + 200] if i >= 0 else ""
-(ok if "flags interval" in decl and "auto-merge" in decl
- else bad)("emit: external set is an interval set with auto-merge")
+decl = decl.split("}")[0]
+(ok if "flags interval" in decl and "auto-merge" not in decl
+ else bad)("emit: external set is an interval set, without auto-merge")
 stop_text = render_stop(cfg)
 (ok if "set knoc_ssh {" in stop_text
  else bad)("emit: stop ruleset keeps external set declarations")

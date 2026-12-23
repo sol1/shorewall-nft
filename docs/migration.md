@@ -124,3 +124,16 @@ touched, so it is still there for the old Shorewall to read.
 - shorewall.conf settings that change packet handling and that we do
   not implement are rejected at check time, not ignored, so you will
   see them before the switch. See docs/settings.md.
+- Connection tracking helpers (FTP, SIP and the rest) are attached by
+  the conntrack file, as in Shorewall, and AUTOHELPERS defaults to Yes
+  as it does there. The Debian Shorewall package installs that file; a
+  configuration built without it has no helpers, and the symptom is
+  FTP data connections or SIP registrations failing through NAT with
+  nothing logged. Installing shorewall-nft adds the stock conntrack
+  file to a configuration that lacks one and says so. Set
+  AUTOHELPERS=No to keep helpers off, or HELPERS=ftp,sip to allow only
+  those. The kernel modules that rewrite NATed FTP and SIP payloads
+  (nf_nat_ftp, nf_nat_sip and the like) are loaded by shorewall start;
+  there is no need to list them in /etc/modules.
+- In the conntrack file, NOTRACK and a zone in the SOURCE column are
+  not implemented and are rejected at check time.

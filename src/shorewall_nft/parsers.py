@@ -6,7 +6,7 @@ import re
 import socket
 import sys
 
-from . import capabilities, macros, valid
+from . import capabilities, helpers, macros, valid
 from .errors import ConfigError
 from .loglevel import checked as check_level
 from .model import (AcctRule, DnatRule, HelperRule, InBandwidth, Interface,
@@ -15,7 +15,8 @@ from .model import (AcctRule, DnatRule, HelperRule, InBandwidth, Interface,
                     NatRule, NetmapRule, Policy, Provider, RtRule, Rule, SnatRule,
                     StopRule, TcClass, TcDevice, TcFilter, TcInterface, TcPri,
                     Zone, ZoneHost)
-from .reader import read_file, split_columns, split_inline
+from .reader import (read_file, split_columns, split_inline,
+                     split_options)
 
 
 def _is_ip(spec):
@@ -646,7 +647,7 @@ def _expand_action(line, name, param, src, dst, proto, dport, sport,
                             saddr=saddr, daddr=daddr, audit=mr.audit,
                             proto=mr.proto or proto, dport=mr.dport or dport,
                             sport=mr.sport or sport, event=mr.event,
-                            origin=origin))
+                            helper=mr.helper, origin=origin))
         return out
     raise line.error(f"unsupported action or macro {name}")
 
@@ -878,21 +879,10 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
         if section not in SECTIONS:
             raise line.error(f"unknown ?SECTION {section}")
         main, inline = split_inline(line.text)
-        # A trailing {option=value,...} block carries per-rule options. We use
-        # HELPER (assign a conntrack helper, github #23); comment is cosmetic
-        # and accepted. It is stripped before the columns are split.
-        helper = ""
-        mopts = re.search(r"\s*\{([^}]*)\}\s*$", main)
-        if mopts:
-            main = main[:mopts.start()]
-            for kv in mopts.group(1).split(","):
-                k, _, v = kv.partition("=")
-                k = k.strip().upper()
-                v = v.strip().strip('"')
-                if k == "HELPER":
-                    helper = v.partition("(")[0]
-                elif k not in ("COMMENT", ""):
-                    raise line.error(f"unsupported rule option {k} in {{...}}")
+        # A trailing {option=value,...} block carries per-rule options, of
+        # which HELPER (the conntrack helper, github #23) is the one we act
+        # on. It is stripped before the columns are split.
+        main, helper = split_options(main, line)
         cols = split_columns(main, line.path, line.lineno)
         if len(cols) < 3:
             raise line.error("rule needs ACTION SOURCE DEST")
@@ -937,6 +927,20 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
         def col(n):
             return cols[n] if len(cols) > n and cols[n] != "-" else ""
 
+        # The HELPER column names the conntrack helper, as {helper=name}
+        # does. In the NEW section the helper is attached to the connection
+        # an ACCEPT, DNAT or REDIRECT rule accepts; in the RELATED section
+        # it is a match on the helper that created the expectation
+        # (shorewall-rules(5)).
+        helper = col(14) or helper
+        helper_proto = ""
+        # A RELATED rule matches the expected connection, whose protocol
+        # need not be the helper's own (amanda's data runs over tcp).
+        helper_rule_proto = "" if section == "RELATED" else proto
+        if helper:
+            helper, helper_proto = helpers.resolve(helper, helper_rule_proto,
+                                                   line)
+
         if name in ("REDIRECT", "DNAT") and section != "NEW":
             raise line.error(f"{name} only allowed in the NEW section")
         if name in ("KNOCK", "KNOCKSEQUENCE") and section != "NEW":
@@ -959,7 +963,8 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
                 rules.append(Rule(action="ACCEPT", source=source,
                                   dest=fw_zone, proto=proto, dport=to_port,
                                   origdport=_origdport(dport),
-                                  saddr=s_addr, origin=origin))
+                                  saddr=s_addr, helper=helper,
+                                  helper_proto=helper_proto, origin=origin))
             continue
 
         if name == "DNAT":
@@ -981,6 +986,8 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
                                                  if to_port else ""),
                                       saddr=s_addr, daddr=to_addr,
                                       loglevel=loglevel, logtag=logtag,
+                                      helper=helper,
+                                      helper_proto=helper_proto,
                                       origin=origin))
             continue
 
@@ -1022,8 +1029,6 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
             raise line.error("rules HEADERS column not supported yet")
         if col(13):
             raise line.error("rules SWITCH column not supported yet")
-        if col(14):
-            raise line.error("rules HELPER column not supported yet")
         param = m.group("param") or m.group("sparam")
         # LOG logs the packet and goes on to the next rule; it needs a level.
         # NFLOG(group,size,threshold) is the same with an NFLOG level, as
@@ -1095,6 +1100,10 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
                             origdport=_origdport(mr.dport) if named else "",
                             saddr=s_addr, daddr=accept_daddr,
                             loglevel=loglevel, logtag=logtag, origin=origin))
+                        if helper or mr.helper:
+                            rules[-1].helper, rules[-1].helper_proto = (
+                                (helper, helper_proto) if helper else
+                                helpers.resolve(mr.helper, mr.proto, line))
             continue
 
         for source, saddr in zones_of(cols[1]):
@@ -1113,7 +1122,20 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
                     rule.mark = mark
                     rule.connlimit = connlimit
                     rule.time = time
-                    rule.helper = helper
+                    if helper:
+                        rule.helper, rule.helper_proto = helper, helper_proto
+                    elif rule.helper:
+                        # A helper the macro itself names, as the shipped
+                        # FTP, SIP and TFTP macros do.
+                        rule.helper, rule.helper_proto = helpers.resolve(
+                            rule.helper,
+                            "" if section == "RELATED" else rule.proto, line)
+                    if rule.helper and not (
+                            section == "RELATED"
+                            or (section == "NEW" and rule.action == "ACCEPT")):
+                        # Only an accepted new connection can be given a
+                        # helper; upstream ignores the column elsewhere.
+                        rule.helper = rule.helper_proto = ""
                     if inline:
                         rule.inline = inline
                 rules.extend(expanded)
@@ -2064,33 +2086,87 @@ def parse_routes(path, variables, interfaces, providers):
     return out
 
 
+_CT_ACTION_RE = re.compile(
+    r"^CT:helper:(?P<name>[^:()]+)(?:\((?P<opts>[^)]*)\))?"
+    r"(?::(?P<chains>[A-Za-z]+))?$")
+
+
+_CT_SPEC_RE = re.compile(r"^[\w.:@/+,!~^&()\[\]-]+$")
+
+
+def _conntrack_spec(spec, column, line, fmt):
+    """Normalise a conntrack SOURCE or DEST column to '' (anything) or a
+    FORMAT 3 [interface][:]address-list specification. Formats 1 and 2 put
+    a zone in SOURCE; only the zone-free forms are accepted there."""
+    if spec in ("-", ""):
+        return ""
+    if fmt < 3:
+        if spec in ("all", "all-", "any"):
+            return ""
+        raise line.error(f"a zone in the conntrack {column} column (?FORMAT "
+                         f"{fmt}) is not supported; use ?FORMAT 3 with an "
+                         "interface or address")
+    # The column reaches the ruleset as an interface and address match;
+    # admit only the characters those forms use.
+    if not _CT_SPEC_RE.match(spec):
+        raise line.error(f"cannot parse conntrack {column} {spec}")
+    return spec
+
+
 def parse_conntrack(path, variables, interfaces):
-    """The conntrack file. Helper assignments and notrack. Anything
-    else fails loudly."""
+    """The conntrack file: conntrack helper assignments. Columns ACTION
+    SOURCE DEST PROTO DPORT SPORT USER SWITCH (shorewall-conntrack(5)).
+    Anything we do not implement fails loudly."""
     del interfaces
     out = []
     for line in read_file(path, variables, max_format=3):
         cols = split_columns(line.text, line.path, line.lineno)
         action = cols[0]
-        if action in ("NOTRACK", "CT:notrack"):
+        base = action.split(":")[0].partition("(")[0]
+        if base == "NOTRACK" or action.startswith("CT:notrack"):
             raise line.error("notrack rules not supported yet")
-        parts = action.split(":")
-        if len(parts) < 3 or parts[0] != "CT" or parts[1] != "helper":
+        # ?FORMAT 1, the default, has no ACTION column: every entry is a
+        # notrack rule and its first column is the source. Earlier releases
+        # read a CT: entry in a file with no ?FORMAT line as an action all
+        # the same, so keep doing that rather than break a working file.
+        if line.fmt < 2 and not action.startswith("CT:"):
+            raise line.error("notrack rules not supported yet (a conntrack "
+                             "file without ?FORMAT 2 or 3 holds only those)")
+        m = _CT_ACTION_RE.match(action)
+        if not m:
             raise line.error(f"unsupported conntrack action {action}")
-        helper = parts[2]
-        hooks = parts[3] if len(parts) > 3 else "PO"
-        source = cols[1] if len(cols) > 1 else "-"
-        dest = cols[2] if len(cols) > 2 else "-"
-        if source not in ("-", "all") or dest not in ("-", "all"):
-            raise line.error("conntrack SOURCE/DEST matches not "
-                             "supported yet")
-        proto = cols[3] if len(cols) > 3 and cols[3] != "-" else ""
-        dport = cols[4] if len(cols) > 4 and cols[4] != "-" else ""
-        if not proto or not dport:
-            raise line.error("helper assignment needs PROTO and DPORT")
+        if m.group("opts"):
+            raise line.error("conntrack helper options (ctevents, expevents) "
+                             "not supported yet")
+        # FORMAT 3 names the chains in a suffix and defaults to PREROUTING.
+        # FORMAT 2 takes them from the source zone; the only source accepted
+        # there is every zone, the firewall included, so both chains.
+        hooks = (m.group("chains") or ("P" if line.fmt >= 3 else "PO")).upper()
+        if not hooks or set(hooks) - set("PO"):
+            raise line.error(f"conntrack chain designator must be P, O or "
+                             f"PO, not {m.group('chains')}")
+
+        def col(n):
+            return cols[n] if len(cols) > n and cols[n] != "-" else ""
+
+        source = _conntrack_spec(col(1), "SOURCE", line, line.fmt)
+        dest = _conntrack_spec(col(2), "DEST", line, line.fmt)
+        protos, dport, sport = col(3), col(4), col(5)
+        if col(6):
+            raise line.error("conntrack USER column not supported yet")
+        if col(7):
+            raise line.error("conntrack SWITCH column not supported yet")
+        if not protos:
+            raise line.error("helper assignment needs a PROTO")
+        for port in (dport, sport):
+            for item in (port.split(",") if port else []):
+                valid.safe_token(item, line, "conntrack port")
         origin = f"{os.path.basename(line.path)}:{line.lineno}"
-        out.append(HelperRule(helper=helper, proto=proto, dport=dport,
-                              hooks=hooks, origin=origin))
+        for proto in protos.split(","):
+            helper, proto = helpers.resolve(m.group("name"), proto, line)
+            out.append(HelperRule(helper=helper, proto=proto, dport=dport,
+                                  sport=sport, hooks=hooks, source=source,
+                                  dest=dest, origin=origin))
     return out
 
 

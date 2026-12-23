@@ -32,7 +32,7 @@ echo "CT_TARGET=Yes"
 probe amanda      udp AMANDA_HELPER
 probe ftp         tcp FTP_HELPER
 probe ftp         tcp FTP0_HELPER
-probe h323        tcp H323_HELPER
+probe RAS         udp H323_HELPER
 probe irc         tcp IRC_HELPER
 probe irc         tcp IRC0_HELPER
 probe netbios-ns  udp NETBIOS_NS_HELPER

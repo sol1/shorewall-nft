@@ -3,7 +3,7 @@ import os
 import stat
 import sys
 
-from . import emit, ipsets, macros, parsers, script
+from . import emit, helpers, ipsets, macros, parsers, script
 from .errors import ConfigError
 from .reader import read_file, read_simple_vars, read_shell_vars
 
@@ -130,6 +130,7 @@ class Config:
         self.dnat = []
         self.stoppedrules = []
         self.helpers = []
+        self.dynamic_set_auto_merge = False
         self.accounting = []
         self.ipsets = {}
         self.providers = []
@@ -257,6 +258,24 @@ def load(confdir, family=4):
         cfg.docker_bridge = variables["DOCKER_BRIDGE"]
 
     _check_behavioral_settings(variables)
+
+    # Dynamic interval sets, the ones an external tool fills at runtime, do
+    # not merge their elements unless asked to. Unset is No.
+    merge = variables.get("NFT_DYNAMIC_SET_AUTO_MERGE", "").strip() \
+        .strip('"').strip("'").lower()
+    if merge in ("yes", "1", "on"):
+        cfg.dynamic_set_auto_merge = True
+    elif merge not in ("", "no", "0", "off"):
+        raise ConfigError("NFT_DYNAMIC_SET_AUTO_MERGE must be Yes or No, "
+                          f"not {merge}")
+
+    # AUTOHELPERS defaults to Yes, as upstream: the conntrack file's stock
+    # entries and the helper macros test it in ?IF, so the default has to be
+    # in the variables before either is read. HELPERS then limits which
+    # helpers count as available.
+    if not variables.get("AUTOHELPERS", "").strip().strip('"').strip("'"):
+        variables["AUTOHELPERS"] = "Yes"
+    helpers.configure(variables)
 
     clampmss = variables.get("CLAMPMSS", "").strip()
     if clampmss.lower() in ("yes", "1", "on"):

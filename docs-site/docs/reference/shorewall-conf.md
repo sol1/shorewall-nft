@@ -49,11 +49,32 @@ These are read and acted on.
 `MACLIST_DISPOSITION`
 : How an unmatched MAC on a maclist interface is disposed of.
 
+`AUTOHELPERS`
+: `Yes` (the default) makes the stock entries in the
+  [conntrack](conntrack.md) file active, attaching each connection tracking
+  helper to its standard port. `No` leaves them inert, and the `FTP`, `SIP`,
+  `TFTP` and similar macros then attach the helper themselves.
+
+`HELPERS`
+: The connection tracking helpers that may be used, comma separated: `amanda`,
+  `ftp`, `h323`, `irc`, `netbios-ns`, `pptp`, `sane`, `sip`, `snmp`, `tftp`.
+  Empty (the default) allows every helper the kernel has, `none` allows none. A
+  helper named here that the kernel lacks is an error, as is a rule or conntrack
+  entry naming a helper left out.
+
 `TC_ENABLED`
 : `Internal` or `Simple` selects the traffic-shaping model. `No` disables it.
 
 `DOCKER`, `DOCKER_BRIDGE`
 : Coexistence with Docker's own table.
+
+`NFT_DYNAMIC_SET_AUTO_MERGE`
+: `No` (the default) declares a dynamic interval set, one another program fills
+  while the firewall runs, without `auto-merge`, so each element stays as it was
+  added and can be removed on its own. `Yes` merges adjacent and overlapping
+  elements, as releases before 0.4.9 did. A set filled from
+  `/etc/shorewall/ipsets` always merges. See [Sets](../how-to/sets.md). This is a
+  shorewall-nft addition.
 
 `REQUIRE_IPSETS`
 : `Yes` (the default) makes an unsupported ipset a compile error. `No` warns and

@@ -83,6 +83,7 @@ nav:
       - MAC address filtering: how-to/mac-filtering.md
       - Multiple zones on one interface: how-to/multiple-zones.md
       - Custom actions and macros: how-to/actions.md
+      - Connection tracking helpers: how-to/helpers.md
   - Reference:
       - Configuration files: reference/configuration-files.md
       - 'shorewall (command)': reference/shorewall.md
@@ -94,6 +95,7 @@ nav:
       - rules: reference/rules.md
       - actions: reference/actions.md
       - snat: reference/snat.md
+      - conntrack: reference/conntrack.md
       - nat and netmap: reference/nat.md
       - maclist: reference/maclist.md
       - providers: reference/providers.md

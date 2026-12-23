@@ -73,8 +73,30 @@ nft list set ip shorewall banned
 ```
 
 A set that is not in `/etc/shorewall/ipsets` at all takes addresses and
-networks. Declare it there to choose `hash:ip` or a timeout, as `banned` is
-above.
+networks, and each element may be given a lifetime as it is added:
+
+```text
+nft add element ip shorewall banned { 192.0.2.10 timeout 1h }
+```
+
+The kernel removes that element after an hour, whether or not the program that
+added it is still running. An element added without a timeout stays until it is
+removed. Declare the set in `/etc/shorewall/ipsets` to choose `hash:ip`, or a
+timeout that applies to every element, as `banned` has above. A set declared
+there takes a timeout only if its declaration gives one.
+
+A dynamic set that takes networks keeps every element as it was added. Two
+neighbouring addresses stay two elements, and each can be removed on its own.
+The price is that nftables refuses an element that overlaps one already in the
+set: adding `10.0.1.5` fails while `10.0.1.0/24` is there.
+
+To have the kernel merge neighbouring and overlapping elements instead, set
+`NFT_DYNAMIC_SET_AUTO_MERGE=Yes` in
+[shorewall.conf](../reference/shorewall-conf.md). Overlaps are then accepted,
+but an element that has been merged into a larger one is no longer there to
+remove by itself, and a program that tracks what it added, Knocknoc for one,
+will not manage a merging set. Releases before 0.4.9 always merged. A set with
+fixed contents always merges, whatever the setting.
 
 The contents of a dynamic set are kept when the firewall changes state.
 `shorewall reload`, `restart` and `stop` save them before replacing the table
@@ -82,6 +104,11 @@ and load them again after. The saved copy lives in `/var/lib/shorewall-nft/sets`
 (`/var/lib/shorewall6-nft/sets` for IPv6), so a clean reboot keeps them too. To
 keep them through a crash or power loss, run `shorewall savesets` from time to
 time, for example from cron.
+
+An element with a lifetime is saved with the time it has left. When the saved
+copy is loaded, the time that has passed since it was saved is taken off, and
+an element whose time has run out is left out. A grant does not last longer
+because the firewall was down.
 
 ## Sets shorewall-nft fills
 

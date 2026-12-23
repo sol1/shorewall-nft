@@ -22,11 +22,14 @@ These are read and acted on.
 | BLACKLIST_DISPOSITION | Disposition for a BLACKLIST rule. |
 | INVALID_DISPOSITION | Disposition of an INVALID packet that did not match an INVALID-section rule. |
 | MACLIST_DISPOSITION | Disposition for an unmatched MAC on a maclist interface. |
+| AUTOHELPERS | Yes (default, as upstream): the stock conntrack file's entries are active and attach each helper to its standard port. No: they are inert, and the FTP, SIP, TFTP and similar macros attach the helper on the rule instead. |
+| HELPERS | The conntrack helpers that may be used. Empty (default) is every helper the kernel has, none is none, a list is exactly those. A listed helper the kernel lacks, an unknown name, and a rule or conntrack entry naming a helper left out are compile errors. |
 | TC_ENABLED | Internal or Simple selects the shaping model; No disables it. |
 | TC_PRIOMAP | The TOS to band map of simple shaping's prio qdisc: 16 entries, each a band 1 to 3. Empty is upstream's default. |
 | DOCKER, DOCKER_BRIDGE | Docker coexistence. |
 | TCP_FLAGS_LOG_LEVEL | Log level for the tcpflags and nosmurfs checks. NFLOG(...) logs to a netlink group. |
 | ADMINISABSENTMINDED | Affects the stopped-state policy. |
+| NFT_DYNAMIC_SET_AUTO_MERGE | No (default): a dynamic interval set (referenced as +name, not filled from the ipsets file) is declared without auto-merge, so an external tool's elements stay independently removable; an overlapping element is then rejected by nft. Yes: merge adjacent and overlapping elements, the behaviour before 0.4.9. Static interval sets always merge; hash:ip sets are unaffected. This is a shorewall-nft addition. |
 | REQUIRE_IPSETS | Yes (default): an unsupported ipset is a compile error. No: warn and skip it, so one odd set does not fail the whole ruleset. |
 | REQUIRE_SECURE_CONFIG | No (default): warn if /etc/shorewall is group- or world-writable, or (when run as root) not owned by root. Yes: make it a compile error. A less-privileged user who can edit the config can have their input run as root at start. This is a shorewall-nft addition; upstream did not check. |
 | VERBOSITY | Progress detail for start, restart, reload and stop: 0 and below are quiet, 1 (default) shows the main steps, 2 adds detail. The command options -v, -q and -vN override it. |
@@ -81,7 +84,7 @@ IPSET_WARNINGS, EXPORTMODULES, WORKAROUNDS, DEFER_DNS_RESOLUTION,
 RETAIN_ALIASES, KEEP_RT_TABLES, USE_RT_NAMES, USE_PHYSICAL_NAMES,
 TC_EXPERT, TRACK_PROVIDERS, RESTORE_ROUTEMARKS, RESTORE_DEFAULT_ROUTE,
 USE_DEFAULT_RT, SAVE_IPSETS, SAVE_ARPTABLES, ZERO_MARKS,
-FORWARD_CLEAR_MARK, HELPERS, AUTOHELPERS, MINIUPNPD, STARTUP_ENABLED,
+FORWARD_CLEAR_MARK, MINIUPNPD, STARTUP_ENABLED,
 REQUIRE_INTERFACE, ADD_IP_ALIASES, ADD_SNAT_ALIASES,
 DETECT_DNAT_IPADDRS, BALANCE_PROVIDERS, DYNAMIC_BLACKLIST, ACCOUNTING,
 BLACKLIST, BLACKLIST_DEFAULT, QUEUE_DEFAULT, NFQUEUE_DEFAULT, ARPTABLES,

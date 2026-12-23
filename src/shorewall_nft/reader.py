@@ -292,6 +292,30 @@ def split_inline(text):
     return text[:i], text[i:].lstrip(";").strip()
 
 
+_OPTIONS_RE = re.compile(r"\s*\{([^}]*)\}\s*$")
+
+
+def split_options(text, line):
+    """Split the trailing {option=value,...} block off a rules or macro line.
+    Returns (columns_text, helper). HELPER names the conntrack helper for the
+    rule, the same thing the HELPER column carries; COMMENT is cosmetic and
+    accepted. Any other option is an error, since ignoring it would change
+    what the rule does."""
+    m = _OPTIONS_RE.search(text)
+    if not m:
+        return text, ""
+    helper = ""
+    for kv in m.group(1).split(","):
+        k, _, v = kv.partition("=")
+        k = k.strip().upper()
+        v = v.strip().strip('"')
+        if k == "HELPER":
+            helper = v.partition("(")[0]
+        elif k not in ("COMMENT", ""):
+            raise line.error(f"unsupported rule option {k} in {{...}}")
+    return text[:m.start()], helper
+
+
 def split_columns(text, path=None, lineno=None):
     """Split a config line into columns. Parenthesised groups stay
     together. A semicolon here means an inline passthrough reached a

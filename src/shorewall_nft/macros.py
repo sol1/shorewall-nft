@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from .errors import ConfigError
 from .loglevel import checked as check_level
-from .reader import read_file, split_columns
+from .reader import read_file, split_columns, split_options
 
 MACRO_DIR = os.path.join(os.path.dirname(__file__), "data", "macros")
 MACRO_DIR6 = os.path.join(os.path.dirname(__file__), "data", "macros6")
@@ -80,6 +80,7 @@ class MacroRule:
     src: tuple                # (side, addr): side is 'SOURCE' or 'DEST'
     dst: tuple
     event: tuple = ()         # SetEvent/ResetEvent/IfEvent payload, or ()
+    helper: str = ""          # conntrack helper, from {helper=name} or HELPER
 
 
 def _find(name, family):
@@ -261,8 +262,14 @@ def _load(name, variables, family=4):
     path = _find(name, family)
     entries = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
-        if len(cols) > 6:
+        # A macro line names its conntrack helper the way a rule does: in a
+        # trailing {helper=name} block (the shipped FTP, SIP, TFTP and
+        # similar macros do) or in the HELPER column, the fifteenth.
+        text, helper = split_options(line.text, line)
+        cols = split_columns(text, line.path, line.lineno)
+        if len(cols) > 14 and cols[14] != "-":
+            helper = cols[14]
+        if any(c != "-" for c in cols[6:14]) or len(cols) > 15:
             raise line.error(f"macro {name}: extra columns not supported yet")
         m = ACTION_RE.match(cols[0])
         if not m:
@@ -277,6 +284,7 @@ def _load(name, variables, family=4):
             cols[3] if len(cols) > 3 and cols[3] != "-" else "",
             cols[4] if len(cols) > 4 and cols[4] != "-" else "",
             cols[5] if len(cols) > 5 and cols[5] != "-" else "",
+            helper,
         ))
     return entries
 
@@ -290,7 +298,7 @@ def expand(name, param, variables, family=4, src=("SOURCE", ""),
         raise _err(line, f"macro {name}: expansion too deep")
     out = []
     default = ""
-    for target, tparam, msrc, mdst, proto, dport, sport in _load(
+    for target, tparam, msrc, mdst, proto, dport, sport, helper in _load(
             name, variables, family):
         if target in ("DEFAULT", "DEFAULTS"):
             # The first parameter's default; DEFAULTS may list several.
@@ -327,5 +335,6 @@ def expand(name, param, variables, family=4, src=("SOURCE", ""),
             raise _err(line, f"macro {name}: unsupported disposition "
                        f"{disposition}")
         out.append(MacroRule(action=disposition, audit=audit, proto=proto,
-                             dport=dport, sport=sport, src=rsrc, dst=rdst))
+                             dport=dport, sport=sport, src=rsrc, dst=rdst,
+                             helper=helper))
     return out

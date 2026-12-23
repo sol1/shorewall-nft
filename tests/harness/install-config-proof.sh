@@ -70,4 +70,56 @@ fi
     && pass "seeding fills in only the files that were missing" \
     || bad "seeding did not add the missing skeleton files"
 
+# 4. The conntrack file: one skeleton file serves both trees, with the header
+#    naming the right product in each and every rule line identical.
+[ -f "$FRESH/shorewall/conntrack" ] && [ -f "$FRESH/shorewall6/conntrack" ] \
+    && pass "conntrack is seeded into both trees" \
+    || bad "conntrack was not seeded into both trees"
+cmp -s "$SRC/conntrack" "$FRESH/shorewall/conntrack" \
+    && pass "the IPv4 conntrack file is the skeleton file unchanged" \
+    || bad "the IPv4 conntrack file was altered on the way in"
+if grep -q '^# Shorewall6 -- /etc/shorewall6/conntrack' "$FRESH/shorewall6/conntrack" \
+   && grep -q 'man shorewall6-conntrack' "$FRESH/shorewall6/conntrack" \
+   && [ "$(grep -v '^#' "$SRC/conntrack")" = \
+        "$(grep -v '^#' "$FRESH/shorewall6/conntrack")" ]; then
+    pass "the IPv6 conntrack file differs only in its header"
+else
+    bad "the IPv6 conntrack header was not rewritten, or a rule line changed"
+fi
+# A fresh install has the helpers on (the skeleton sets AUTOHELPERS=Yes), in
+# both families, and says nothing about it.
+nhelpers() { SWNFT_CONFDIR="$1" PYTHONPATH="$REPO/src" \
+                 SHOREWALL_NFT_STATIC_CAPS=1 python3 -m shorewall_nft compile \
+                 ${2:+--family "$2"} -o "$OUT/h.nft" >/dev/null 2>&1 \
+             && grep -c 'ct helper set' "$OUT/h.nft"; }
+[ "$(nhelpers "$FRESH/shorewall")" -gt 0 ] \
+    && [ "$(nhelpers "$FRESH/shorewall6" 6)" -gt 0 ] \
+    && pass "a fresh install assigns the helpers in both families" \
+    || bad "a fresh install does not assign the helpers"
+sh "$SEED" "$SRC" "$OUT/quiet" >"$OUT/quiet.log" 2>&1
+[ -s "$OUT/quiet.log" ] && bad "a fresh install printed a notice" \
+    || pass "a fresh install prints no notice"
+
+# 5. An existing configuration gains the conntrack file and is told so, since
+#    it switches the helpers on at the next restart. One that already has a
+#    conntrack file, or sets AUTOHELPERS=No, is left alone and hears nothing.
+UP="$OUT/upgrade"; mkdir -p "$UP/shorewall" "$UP/shorewall6"
+echo 'STARTUP_ENABLED=Yes' > "$UP/shorewall/shorewall.conf"
+echo 'AUTOHELPERS="No"'    > "$UP/shorewall6/shorewall6.conf"
+sh "$SEED" "$SRC" "$UP" >"$OUT/up.log" 2>&1
+if grep -q "added $UP/shorewall/conntrack" "$OUT/up.log" \
+   && grep -q 'AUTOHELPERS=No' "$OUT/up.log"; then
+    pass "seeding conntrack into an existing config prints the notice"
+else
+    bad "no notice when conntrack was added to an existing config"
+fi
+grep -q "shorewall6/conntrack" "$OUT/up.log" \
+    && bad "a config with AUTOHELPERS=No was given the notice" \
+    || pass "a config with AUTOHELPERS=No gets no notice"
+echo '# mine' > "$UP/shorewall/conntrack"
+sh "$SEED" "$SRC" "$UP" >"$OUT/up2.log" 2>&1
+[ "$(cat "$UP/shorewall/conntrack")" = "# mine" ] && [ ! -s "$OUT/up2.log" ] \
+    && pass "an existing conntrack file is untouched and draws no notice" \
+    || bad "an existing conntrack file was replaced or drew a notice"
+
 exit "$FAIL"

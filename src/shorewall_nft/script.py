@@ -693,10 +693,63 @@ save_dynamic_sets() {{
         elems=$(printf '%s' "$listing" | tr '\\n' ' ' \\
                 | sed -n 's/.*elements = {{\\([^}}]*\\)}}.*/\\1/p')
         if [ -n "$elems" ]; then
-            echo "add element {table} $s {{$elems}}" > "$VARDIR/sets/$s.nft"
+            # The first line records when the snapshot was taken, so the
+            # time left on a timed element can be brought up to date when
+            # the snapshot is loaded. nft reads it as a comment.
+            {{ echo "# saved $(date +%s)"
+              echo "add element {table} $s {{$elems}}"; }} > "$VARDIR/sets/$s.nft"
         else
             rm -f "$VARDIR/sets/$s.nft"
         fi
+    done
+}}
+
+restore_dynamic_sets() {{
+    for sf in "$VARDIR"/sets/*.nft; do
+        [ -e "$sf" ] || continue
+        # A timed element is saved with the time it had left. Take off the
+        # time that has passed since, and leave out what has expired, so a
+        # grant does not outlive its time because the firewall was down.
+        saved=$(sed -n '1s/^# saved \\([0-9][0-9]*\\)$/\\1/p' "$sf")
+        if [ -n "$saved" ] && grep -q ' expires ' "$sf"; then
+            elapsed=$(( $(date +%s) - saved ))
+            [ "$elapsed" -ge 0 ] || elapsed=0
+            awk -v elapsed="$elapsed" '
+                /^add element / {{
+                    open = index($0, "{{"); close_ = index($0, "}}")
+                    n = split(substr($0, open + 1, close_ - open - 1), el, ",")
+                    out = ""
+                    for (i = 1; i <= n; i++) {{
+                        e = el[i]
+                        if (match(e, / expires [0-9a-z]+/)) {{
+                            at = RSTART; len = RLENGTH
+                            # The time left, as nft prints it (59m59s964ms),
+                            # in milliseconds.
+                            d = substr(e, at + 9, len - 9); left = 0
+                            while (match(d, /^[0-9]+(ms|d|h|m|s)/)) {{
+                                u = substr(d, 1, RLENGTH); gsub(/[0-9]/, "", u)
+                                left += (substr(d, 1, RLENGTH) + 0) \\
+                                    * (u == "d" ? 86400000 : u == "h" ? 3600000 \\
+                                       : u == "m" ? 60000 : u == "s" ? 1000 : 1)
+                                d = substr(d, RLENGTH + 1)
+                            }}
+                            left -= elapsed * 1000
+                            if (left <= 0) continue
+                            e = substr(e, 1, at - 1) " expires " \\
+                                int((left + 999) / 1000) "s" \\
+                                substr(e, at + len)
+                        }}
+                        out = out (out == "" ? "" : ",") e
+                    }}
+                    if (out != "") print substr($0, 1, open) out "}}"
+                    next
+                }}
+                {{ print }}' "$sf" | nft -f - 2>/dev/null && continue
+        fi
+        # As saved; and for an nft too old to take "expires" on an element,
+        # without it, so the elements are kept and restart their lifetime.
+        nft -f "$sf" 2>/dev/null \\
+            || sed 's/ expires [^,}}]*//g' "$sf" | nft -f - 2>/dev/null || :
     done
 }}
 
@@ -859,6 +912,16 @@ check_ruleset() {{
     return $rc
 }}
 
+load_helper_modules() {{
+    # The connection tracking helpers the ruleset assigns load themselves
+    # when their ct helper object is created. The modules that rewrite the addresses a
+    # helper carries when the connection is NATed do not, and without them a
+    # NATed SIP or FTP session is tracked but not translated. Load the one
+    # for each helper in use. A module that is built in, or that this
+    # kernel does not have, is not an error; say so and carry on.
+{helper_modules}
+}}
+
 load_ruleset() {{
     tmp=$(mktemp) || exit 1
     emit_ruleset > "$tmp"
@@ -911,6 +974,7 @@ case "$1" in
         # then reload them after, so live entries survive a reload.
         save_dynamic_sets
         vmsg 1 "Preparing nftables ruleset"
+        load_helper_modules
         load_ruleset || {{ echo "$0: ruleset load failed" >&2; exit 1; }}
         # Fill the &interface address sets from the live interfaces, so the
         # rules that reference them match the current primary addresses.
@@ -931,9 +995,7 @@ case "$1" in
                     2>/dev/null || :
             done < "$gf"
         done
-        for sf in "$VARDIR"/sets/*.nft; do
-            [ -e "$sf" ] && nft -f "$sf" 2>/dev/null || :
-        done
+        restore_dynamic_sets
         vmsg 1 "Setting up routing"
         setup_routing
         vmsg 1 "Setting up traffic shaping"
@@ -950,9 +1012,7 @@ case "$1" in
         # the table and restore their elements immediately afterwards.
         save_dynamic_sets
         load_stop_ruleset || {{ echo "$0: stop ruleset load failed" >&2; exit 1; }}
-        for sf in "$VARDIR"/sets/*.nft; do
-            [ -e "$sf" ] && nft -f "$sf" 2>/dev/null || :
-        done
+        restore_dynamic_sets
         clear_routing
         clear_tc
         clear_proxyarp
@@ -1063,6 +1123,24 @@ def _extensions(cfg):
     return "\n".join(out)
 
 
+def _helper_modules(cfg):
+    """The body of load_helper_modules: one modprobe for the NAT module of
+    each conntrack helper the ruleset assigns, from the conntrack file or
+    from a rule."""
+    from . import helpers
+    from .emit import helpers_in_use
+    modules = helpers.nat_modules(helpers_in_use(cfg))
+    if not modules:
+        return "    :"
+    return (f"    for module in {' '.join(modules)}; do\n"
+            '        modprobe -q "$module" 2>/dev/null \\\n'
+            '            || [ -d "/sys/module/$module" ] \\\n'
+            '            || echo "$0: warning: could not load $module; NATed "\\\n'
+            '                "connections using its helper are tracked but not "\\\n'
+            '                "translated" >&2\n'
+            "    done")
+
+
 def render_script(cfg, ruleset, stop_ruleset):
     from . import chunk
     from .emit import (table_for, external_sets, iface_addr_sets,
@@ -1099,4 +1177,5 @@ def render_script(cfg, ruleset, stop_ruleset):
                            ruleset=ruleset.rstrip("\n"),
                            skeleton=skeleton.rstrip("\n"),
                            chunk_loads=_chunk_loads(chunks),
+                           helper_modules=_helper_modules(cfg),
                            stop_ruleset=stop_ruleset.rstrip("\n"))

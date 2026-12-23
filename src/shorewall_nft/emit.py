@@ -9,7 +9,7 @@ stays readable to Shorewall users.
 import re
 import sys
 
-from . import capabilities, loglevel
+from . import capabilities, helpers, loglevel
 from .errors import ConfigError
 from .model import Policy
 
@@ -21,22 +21,26 @@ def table_for(family):
     return f"{'ip6' if family == 6 else 'ip'} shorewall"
 
 
-# Conntrack helpers the kernel registers for IPv4 only. nft rejects a
-# ct helper object for these in an ip6 table, so they are dropped from
-# the IPv6 ruleset. The stock conntrack file assigns all of them under
-# AUTOHELPERS.
-IPV4_ONLY_HELPERS = {"amanda", "irc", "netbios-ns", "pptp", "snmp"}
-
-# The transport each conntrack helper runs over, for the ct helper object a
-# per-rule {HELPER=name} emits. An unlisted helper falls back to the rule's
-# own protocol.
-HELPER_PROTO = {"tftp": "udp", "ftp": "tcp", "sip": "udp", "irc": "tcp",
-                "pptp": "tcp", "h323": "tcp", "sane": "tcp", "snmp": "udp",
-                "amanda": "udp", "netbios-ns": "udp", "Q.931": "tcp"}
-
-
 def _helper_obj_name(name, proto):
     return f"helper_{name.replace('.', '_')}_{proto}"
+
+
+def helpers_in_use(cfg):
+    """The names of the conntrack helpers the ruleset assigns, from the
+    conntrack file and from rules, for the family being compiled."""
+    v6 = cfg.family == 6
+    names = {h.helper for h in cfg.helpers
+             if not (v6 and helpers.ipv4_only(h.helper))}
+    names |= {r.helper for r in cfg.rules if _assigns_helper(r, cfg.family)}
+    return sorted(names)
+
+
+def _assigns_helper(rule, family):
+    """True if this rule attaches its conntrack helper to the connection:
+    an accepted new connection, for a helper the family has."""
+    return bool(rule.helper and rule.section == "NEW"
+                and rule.action == "ACCEPT"
+                and not (family == 6 and helpers.ipv4_only(rule.helper)))
 
 ICMP_TYPES = {
     "0": "echo-reply",
@@ -855,6 +859,46 @@ def _collect_sets(cfg, sink):
             _match_addr(a.saddr, "saddr", ipkw, sink)
         if a.daddr:
             _match_addr(a.daddr, "daddr", ipkw, sink)
+    for h in cfg.helpers:
+        if h.source:
+            _match_addr(h.source, "saddr", ipkw, sink, ifmap)
+        if h.dest:
+            _match_addr(h.dest, "daddr", ipkw, sink, ifmap)
+
+
+def _set_declaration(cfg, defn, addr_type):
+    """The declaration line of a named address set, and whether the set is
+    static. defn is its /etc/shorewall/ipsets definition, or None for a set
+    a rule references without defining. Both the started and the stopped
+    ruleset declare sets through here, so the two always agree.
+
+    A static interval set, one with elements baked in from the ipsets file,
+    always merges: that aggregates overlapping networks and large lists. A
+    dynamic one, filled at runtime by an external tool, merges only under
+    NFT_DYNAMIC_SET_AUTO_MERGE=Yes. Merging joins adjacent and overlapping
+    elements into one, after which the tool that added them can no longer
+    remove them one at a time, and some tools (Knocknoc) refuse to manage a
+    merging set at all."""
+    static = bool(defn and defn.elements)
+    interval = defn is None or defn.settype == "hash:net"
+    timeout = defn.timeout if defn else 0
+    flags = ["interval"] if interval else []
+    # A set the ipsets file defines has a timeout only if its definition
+    # gives one. A set no file defines is entirely the external tool's, so
+    # it takes the timeout flag with no default lifetime: an element added
+    # with a timeout expires in the kernel, even if the tool that added it
+    # is gone, and one added without stays until it is removed.
+    if timeout or (defn is None
+                   and capabilities.lookup("NFT_INTERVAL_TIMEOUT")):
+        flags.append("timeout")
+    decl = f"type {addr_type};"
+    if flags:
+        decl += " flags " + ", ".join(flags) + ";"
+    if interval and (static or cfg.dynamic_set_auto_merge):
+        decl += " auto-merge;"
+    if timeout:
+        decl += f" timeout {timeout}s;"
+    return decl, static
 
 
 def external_sets(cfg):
@@ -1031,22 +1075,10 @@ class Emitter:
             # ipsets). Any other referenced set is filled at runtime by an
             # external tool, so it is declared empty and preserved across
             # reloads. A referenced-but-undefined set may be handed single
-            # addresses or CIDRs by that tool, so it is an interval set with
-            # auto-merge (interval holds both). A defined hash:net is also an
-            # interval set; only a defined hash:ip stays a plain address set.
-            static = bool(defn and defn.elements)
-            interval = defn is None or defn.settype == "hash:net"
-            timeout = defn.timeout if defn else 0
-            flags = ["interval"] if interval else []
-            if timeout:
-                flags.append("timeout")
-            decl = f"type {addr_type};"
-            if flags:
-                decl += " flags " + ", ".join(flags) + ";"
-            if interval:
-                decl += " auto-merge;"
-            if timeout:
-                decl += f" timeout {timeout}s;"
+            # addresses or CIDRs by that tool, so it is an interval set
+            # (interval holds both). A defined hash:net is also an interval
+            # set; only a defined hash:ip stays a plain address set.
+            decl, static = _set_declaration(cfg, defn, addr_type)
             self.out(f"set {name} {{", 1)
             self.out(decl, 2)
             if static:
@@ -1698,10 +1730,14 @@ class Emitter:
         # before the verdict, so the helper opens the RELATED data channel. An
         # IPv4-only helper has no object in an ip6 table, so skip it there.
         helper = ""
-        if rule.helper and not (self.cfg.family == 6
-                                and rule.helper in IPV4_ONLY_HELPERS):
-            proto = HELPER_PROTO.get(rule.helper, rule.proto or "udp")
-            helper = f'ct helper set "{_helper_obj_name(rule.helper, proto)}" '
+        if _assigns_helper(rule, self.cfg.family):
+            helper = (f'ct helper set "'
+                      f'{_helper_obj_name(rule.helper, rule.helper_proto)}" ')
+        elif rule.helper and rule.section == "RELATED":
+            # In the RELATED section the helper is a match: the expected
+            # connection must have been set up by this helper.
+            matches = [f'{m} ct helper "{rule.helper}"'.strip()
+                       for m in matches]
         for match in matches:
             if rule.autobl:
                 # Three rules: enforce (the disposition on an already-
@@ -1965,16 +2001,14 @@ class Emitter:
 
     def _rule_helper_objects(self):
         """ct helper objects for helpers a rule assigns with {HELPER=name}
-        (github #23), that the conntrack file did not already declare."""
-        v6 = self.cfg.family == 6
-        existing = {(h.helper, h.proto) for h in self.cfg.helpers}
-        needed = {}
+        or the HELPER column (github #23), that the conntrack file did not
+        already declare."""
+        existing = {(h.helper, h.proto) for h in self._file_helpers()}
+        needed = set()
         for r in self.cfg.rules:
-            if not r.helper or (v6 and r.helper in IPV4_ONLY_HELPERS):
-                continue
-            proto = HELPER_PROTO.get(r.helper, r.proto or "udp")
-            if (r.helper, proto) not in existing:
-                needed[(r.helper, proto)] = True
+            if _assigns_helper(r, self.cfg.family) \
+                    and (r.helper, r.helper_proto) not in existing:
+                needed.add((r.helper, r.helper_proto))
         if not needed:
             return
         self.out("")
@@ -1983,40 +2017,75 @@ class Emitter:
             self.out(f'type "{name}" protocol {proto};', 2)
             self.out("}", 1)
 
-    def _helpers(self):
-        # These conntrack helpers have no IPv6 helper registered in the
+    def _file_helpers(self):
+        # Some conntrack helpers have no IPv6 helper registered in the
         # kernel, so nft rejects a ct helper object for them in an ip6
         # table. They only ever matched IPv4 traffic anyway, so drop them
         # from the IPv6 ruleset.
         v6 = self.cfg.family == 6
-        helpers = [h for h in self.cfg.helpers
-                   if not (v6 and h.helper in IPV4_ONLY_HELPERS)]
-        if not helpers:
+        return [h for h in self.cfg.helpers
+                if not (v6 and helpers.ipv4_only(h.helper))]
+
+    def _helpers(self):
+        rules = self._file_helpers()
+        if not rules:
             return
         self.out("")
         seen = {}
-        for h in helpers:
+        for h in rules:
             key = (h.helper, h.proto)
             if key in seen:
                 continue
-            seen[key] = f"helper_{h.helper.replace('.', '_')}_{h.proto}"
+            seen[key] = _helper_obj_name(h.helper, h.proto)
             self.out(f"ct helper {seen[key]} {{", 1)
             self.out(f'type "{h.helper}" protocol {h.proto};', 2)
             self.out("}", 1)
+        # The helper is attached after conntrack has created the entry
+        # (priority -200) and before the connection is confirmed at the end
+        # of postrouting, so the filter priority serves in both hooks.
         for hook, letter in (("prerouting", "P"), ("output", "O")):
-            rules = [h for h in helpers if letter in h.hooks]
-            if not rules:
+            hooked = [h for h in rules if letter in h.hooks]
+            if not hooked:
                 continue
             self.out(f"chain helper_{hook} {{", 1)
             self.out(f"type filter hook {hook} priority "
                      f"{self._prio('filter')};", 2)
-            for h in rules:
+            for h in hooked:
                 name = seen[(h.helper, h.proto)]
                 comment = f' comment "{h.origin}"' if h.origin else ""
-                self.out(f"{h.proto} dport {_ports(h.dport)} "
-                         f'ct helper set "{name}"{comment}', 2)
+                match = []
+                if h.source:
+                    match.append(self._helper_side(h, "saddr", hook))
+                if h.dest:
+                    match.append(self._helper_side(h, "daddr", hook))
+                if h.dport or h.sport:
+                    if h.sport:
+                        match.append(f"{h.proto} sport {_ports(h.sport)}")
+                    if h.dport:
+                        match.append(f"{h.proto} dport {_ports(h.dport)}")
+                else:
+                    match.append(f"meta l4proto {h.proto}")
+                self.out(f'{" ".join(match)} ct helper set "{name}"'
+                         f"{comment}", 2)
             self.out("}", 1)
             self.out("")
+
+    def _helper_side(self, h, side, hook):
+        """The match for a conntrack SOURCE or DEST column. An interface is
+        only known on one side of each hook: the arriving one in prerouting,
+        the leaving one in output."""
+        ipkw = "ip6" if self.cfg.family == 6 else "ip"
+        spec = h.source if side == "saddr" else h.dest
+        match = _match_addr(spec, side, ipkw, self.sets, self.ifmap)
+        absent = "oifname" if hook == "prerouting" else "iifname"
+        if absent in match.split():
+            column = "SOURCE" if side == "saddr" else "DEST"
+            where = ("PREROUTING chain (:P)" if hook == "prerouting"
+                     else "OUTPUT chain (:O)")
+            raise ConfigError(
+                f"{h.origin}: an interface in the conntrack {column} column "
+                f"cannot be matched in the {where}")
+        return match
 
     def _accounting(self):
         if not self.cfg.accounting:
@@ -2824,19 +2893,7 @@ def render_stop(cfg):
             lines.append("")
             continue
         defn = cfg.ipsets.get(name)
-        static = bool(defn and defn.elements)
-        interval = defn is None or defn.settype == "hash:net"
-        timeout = defn.timeout if defn else 0
-        flags = ["interval"] if interval else []
-        if timeout:
-            flags.append("timeout")
-        declaration = f"type {addr_type};"
-        if flags:
-            declaration += " flags " + ", ".join(flags) + ";"
-        if interval:
-            declaration += " auto-merge;"
-        if timeout:
-            declaration += f" timeout {timeout}s;"
+        declaration, static = _set_declaration(cfg, defn, addr_type)
         lines.append(f"    set {name} {{")
         lines.append(f"        {declaration}")
         if static:

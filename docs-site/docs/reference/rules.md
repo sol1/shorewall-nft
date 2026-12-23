@@ -47,8 +47,18 @@ Only the first few columns are used in most rules. Leave the rest at `-`.
 `MARK`
 : Match on a packet mark.
 
-The remaining columns (`CONNLIMIT`, `TIME`, `HEADERS`, `SWITCH`, `HELPER`) are
-less common and are described in the configuration comments.
+`HELPER`
+: A connection tracking helper, such as `ftp` or `sip`. In the `NEW` section the
+  helper is attached to the connection an `ACCEPT`, `DNAT` or `REDIRECT` rule
+  accepts; on any other rule it is ignored. In the `RELATED` section it is a
+  match: the rule applies only to a connection that helper set up. The same
+  thing can be written after the columns as `{ helper=ftp }`. The helper must
+  run over the rule's protocol and be allowed by `HELPERS`. See
+  [conntrack](conntrack.md) for the names.
+
+The remaining columns (`CONNLIMIT`, `TIME`, `HEADERS`, `SWITCH`) are less common
+and are described in the configuration comments. `HEADERS` and `SWITCH` are not
+supported.
 
 ## Actions
 

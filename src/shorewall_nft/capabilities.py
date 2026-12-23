@@ -44,6 +44,10 @@ CAPABILITIES = {
     "NFT_CONCAT_MAPS": True,
     "NFT_IPSEC": True,
     "NFT_AUTOBL": True,
+    # An interval set whose elements can each carry a lifetime (flags
+    # interval, timeout). Used for the sets an external tool fills.
+    # Probed by loading, since an old kernel may not support it.
+    "NFT_INTERVAL_TIMEOUT": True,
     # The tc 'basic' classifier (cls_basic), used by simple traffic shaping for
     # the ingress policer. RHEL, Rocky and AlmaLinux 9 ship kernels without it;
     # the simple-tc path falls back to a u32 match-all there. Probed with tc in
@@ -62,7 +66,9 @@ HELPER_PROBES = {
     "AMANDA_HELPER": ("amanda", "udp"),
     "FTP_HELPER": ("ftp", "tcp"),
     "FTP0_HELPER": ("ftp", "tcp"),
-    "H323_HELPER": ("h323", "tcp"),
+    # The h323 module registers its helpers as RAS, Q.931 and H.245; there is
+    # no helper named h323, so probe one that exists.
+    "H323_HELPER": ("RAS", "udp"),
     "IRC_HELPER": ("irc", "tcp"),
     "IRC0_HELPER": ("irc", "tcp"),
     "NETBIOS_NS_HELPER": ("netbios-ns", "udp"),
@@ -122,8 +128,17 @@ SYNTAX_PROBES = {
                   "add @s { ip saddr timeout 300s }\n\t}\n}\n",
 }
 
+SYNTAX_PROBES["NFT_INTERVAL_TIMEOUT"] = (
+    "table ip shorewall_capcheck {\n"
+    "\tset s { type ipv4_addr; flags interval, timeout; }\n"
+    "\tchain c {\n\t\tip saddr @s accept\n\t}\n}\n"
+    "add element ip shorewall_capcheck s { 192.0.2.1 timeout 60s }\n")
+
 _probe_enabled = False
 _probe_cache = {}
+# Capabilities the configuration switched off (the HELPERS setting). They
+# answer false without being probed, whatever the kernel has.
+_disabled = frozenset()
 _sandbox_ok = None
 # The unshare argv prefix that makes a working throwaway namespace here, found
 # and cached by _sandbox. None until then, or if none works.
@@ -279,7 +294,21 @@ def load_profile(path):
     _probe_enabled = False
 
 
+def disable(names):
+    """Switch the named capabilities off for this compile, replacing any
+    earlier set. The HELPERS setting uses this to gate out the helpers it
+    does not list."""
+    global _disabled
+    _disabled = frozenset(names)
+
+
+def disabled():
+    return _disabled
+
+
 def lookup(name):
+    if name in _disabled:
+        return False
     if _probe_enabled and name in HELPER_PROBES:
         real = probe_helper(*HELPER_PROBES[name])
         if real is not None:

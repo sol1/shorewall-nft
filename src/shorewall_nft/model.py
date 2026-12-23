@@ -72,7 +72,9 @@ class Rule:
     state: str = ""           # ct state match, e.g. new, established, invalid
     fib: str = ""             # fib daddr type match, e.g. broadcast, multicast
     tcpflags: str = ""        # a raw tcp flags match, e.g. tcp flags & rst == rst
-    helper: str = ""          # conntrack helper to assign, from {HELPER=name}
+    helper: str = ""          # conntrack helper: assigned in the NEW section,
+                              # matched in RELATED ({HELPER=name} or HELPER)
+    helper_proto: str = ""    # the transport the helper object is declared on
     autobl: tuple = ()        # AutoBL: (event, nft rate, blacklist seconds)
     knock: tuple = ()         # KNOCK: (steps, timeout, reusable, nflog)
     event: tuple = ()         # SetEvent/ResetEvent/IfEvent, see macros.parse_event
@@ -271,12 +273,15 @@ class NetmapRule:
 
 @dataclass
 class HelperRule:
-    """A conntrack helper assignment."""
+    """A conntrack helper assignment from the conntrack file."""
     helper: str               # kernel helper name, e.g. ftp
     proto: str
-    dport: str
-    hooks: str = "PO"         # P prerouting, O output
+    dport: str = ""
+    hooks: str = "P"          # P prerouting, O output
     origin: str = ""
+    sport: str = ""
+    source: str = ""          # SOURCE column: [interface][:]address-list
+    dest: str = ""            # DEST column, same form
 
 
 @dataclass
