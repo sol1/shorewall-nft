@@ -1,56 +1,30 @@
 shorewall-nft (0.4.10) unstable; urgency=medium
 
-  * The conntrack file takes NOTRACK and CT:notrack, which exempt a packet
-    from connection tracking, DROP, which discards it before tracking, and
-    LOG and NFLOG. They were refused with "notrack rules not supported
-    yet". NOTRACK, DROP and CT:helper take a log level.
-  * ?FORMAT 1 and 2 conntrack files are read: SOURCE names a zone, with
-    all and all-. A file with no ?FORMAT line is FORMAT 1, as upstream,
-    unless its entries begin CT:, which are read as before.
-  * The conntrack USER column is matched in the output chain. PROTO takes
-    tcp:syn and tcp:all; a CT entry on tcp matches the SYN alone unless it
-    says tcp:all, as upstream. CT:ctevents and the ctevents helper option
-    are honored. expevents, IPTABLES() and the SWITCH column are refused
-    with the reason.
-  * NOTRACK and DROP in stoppedrules take effect. NOTRACK was skipped
-    without a message and DROP was an error.
-  * A $FW entry in stoppedrules works. It became a match on an address
-    named after the firewall zone. The stoppedrules SPORT column, which
-    was ignored, is matched.
+  * The conntrack file takes NOTRACK, DROP, LOG and NFLOG, with a log level on
+    NOTRACK, DROP and CT:helper. They were refused with "notrack rules not
+    supported yet".
+  * ?FORMAT 1 and 2 conntrack files are read. A file with no ?FORMAT line is
+    FORMAT 1, as upstream, unless its entries begin CT:.
+  * The conntrack USER column, tcp:syn and tcp:all in PROTO, and CT:ctevents
+    are honored.
+  * NOTRACK, DROP, $FW and the SPORT column work in stoppedrules.
   * New documentation page on bypassing connection tracking.
 
  -- Lindsay Harvey <lindsay@sol1.com.au>  Wed, 23 Dec 2026 15:05:26 +1100
 
 shorewall-nft (0.4.9) unstable; urgency=medium
 
-  * The stock conntrack file is installed, for IPv4 and IPv6, and attaches
-    the connection tracking helpers (FTP, SIP, TFTP and the rest) as upstream
-    does. AUTOHELPERS defaults to Yes when unset, as upstream; it was No.
-    HELPERS is honored. An existing configuration that gains the file is
-    told so; set AUTOHELPERS=No to keep helpers off.
-  * shorewall start, restart and reload load the NAT module of each helper
-    in use (nf_nat_sip, nf_nat_ftp and the like). Without it a NATed SIP or
-    FTP session was tracked but not translated.
-  * The conntrack file takes the SOURCE, DEST and SPORT columns and a PROTO
-    list. A FORMAT 3 entry with no chain suffix means PREROUTING, as upstream.
-  * The rules HELPER column is accepted. The SIP, FTP, TFTP, SANE, SNMP and
-    Amanda macros compile with AUTOHELPERS=No; they failed with "extra
-    columns not supported yet". A rule's helper follows the rule's protocol,
-    so sip works over tcp.
-  * The h323 helpers RAS and Q.931 are no longer dropped: the capability
-    probed a helper name that does not exist.
-  * New NFT_DYNAMIC_SET_AUTO_MERGE setting, default No. A dynamic interval
-    set, one another program fills, no longer merges adjacent and overlapping
-    elements, so each stays removable on its own and Knocknoc can manage the
-    set. nft then rejects an overlapping element. Yes restores merging. Sets
-    filled from the ipsets file still merge.
-  * A set a rule names that the ipsets file does not define takes the
-    timeout flag, with no default lifetime, so each element may be added
-    with its own. When saved sets are loaded, the time since they were
-    saved is taken off each element's remaining lifetime, and an element
-    that has expired is not restored.
-  * New documentation pages on the conntrack file and on connection
-    tracking helpers.
+  * The stock conntrack file is installed and AUTOHELPERS defaults to Yes, as
+    upstream, so the connection tracking helpers (FTP, SIP and the rest) are
+    attached. Set AUTOHELPERS=No to keep them off. HELPERS is honored.
+  * shorewall start, restart and reload load each helper's NAT module, so a
+    NATed SIP or FTP session is translated.
+  * The conntrack file takes the SOURCE, DEST and SPORT columns, and the rules
+    file the HELPER column. The h323 helpers are no longer dropped.
+  * New NFT_DYNAMIC_SET_AUTO_MERGE setting, default No. A set another program
+    fills no longer merges its elements, so Knocknoc can manage it, and takes
+    per-element timeouts.
+  * New documentation pages on the conntrack file and on helpers.
 
  -- Lindsay Harvey <lindsay@sol1.com.au>  Wed, 23 Dec 2026 12:58:13 +1100
 
