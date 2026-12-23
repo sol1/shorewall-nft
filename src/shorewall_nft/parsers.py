@@ -9,7 +9,7 @@ import sys
 from . import capabilities, helpers, macros, valid
 from .errors import ConfigError
 from .loglevel import checked as check_level
-from .model import (AcctRule, DnatRule, HelperRule, InBandwidth, Interface,
+from .model import (AcctRule, CtRule, DnatRule, InBandwidth, Interface,
                     OutBandwidth,
                     MangleRule,
                     NatRule, NetmapRule, Policy, Provider, RtRule, Rule, SnatRule,
@@ -1142,7 +1142,7 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
     return rules, dnat
 
 
-def parse_stoppedrules(path, variables, interfaces):
+def parse_stoppedrules(path, variables, interfaces, fw_zone=None):
     """stoppedrules(5). SOURCE or DEST of $FW selects the input or
     output chain; otherwise the rule guards forwarded traffic.
     Interface names may be logical. Addresses are the other accepted
@@ -1150,22 +1150,39 @@ def parse_stoppedrules(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     physical = {i.physical for i in interfaces}
     out = []
+    # $FW reaches us already expanded to the firewall zone's name, as it
+    # does upstream; a file may also spell the zone out.
+    fw_names = {"$FW"} | ({fw_zone} if fw_zone else set())
+
+    def fw_spec(spec):
+        """(is the firewall, address after it) for a SOURCE or DEST."""
+        head, sep, addr = spec.partition(":")
+        return (head in fw_names, addr if sep else "")
     for line in read_file(path, variables):
         cols = split_columns(line.text, line.path, line.lineno)
         action = cols[0]
-        if action == "NOTRACK":
-            continue
-        if action != "ACCEPT":
-            raise line.error(f"unsupported stoppedrules action {action}")
+        if action not in ("ACCEPT", "NOTRACK", "DROP"):
+            raise line.error(f"invalid stoppedrules ACTION ({action}); it "
+                             "is ACCEPT, NOTRACK or DROP")
         source = cols[1] if len(cols) > 1 else "-"
         dest = cols[2] if len(cols) > 2 else "-"
         proto = cols[3] if len(cols) > 3 and cols[3] != "-" else ""
         dport = cols[4] if len(cols) > 4 and cols[4] != "-" else ""
+        sport = cols[5] if len(cols) > 5 and cols[5] != "-" else ""
+        # NOTRACK and DROP act before connection tracking, where the packet
+        # has not been routed: there is no destination interface yet, and
+        # the firewall as a destination is not known either.
+        raw = action != "ACCEPT"
+        from_fw, fw_saddr = fw_spec(source)
+        to_fw, fw_daddr = fw_spec(dest)
+        if raw and to_fw:
+            raise line.error("$FW may not be the destination of a "
+                             f"{action} rule")
 
         def split_spec(spec):
             """Return (interface, address) from an interface[:address],
             bare interface or bare address specification."""
-            if spec in ("-", "", "$FW"):
+            if spec in ("-", ""):
                 return "", ""
             iface, _, addr = spec.partition(":")
             if iface in logical:
@@ -1177,15 +1194,25 @@ def parse_stoppedrules(path, variables, interfaces):
         origin = f"{os.path.basename(line.path)}:{line.lineno}"
         s_iface, s_addr = split_spec(source)
         d_iface, d_addr = split_spec(dest)
-        if source == "$FW":
+        if from_fw:
+            s_iface, s_addr = "", fw_saddr
+        if to_fw:
+            d_iface, d_addr = "", fw_daddr
+        if raw:
+            if d_iface:
+                raise line.error("a destination interface may not be given "
+                                 f"in a {action} rule")
+            chain = "raw_output" if from_fw else "raw_prerouting"
+        elif from_fw:
             chain = "output"
-        elif dest == "$FW":
+        elif to_fw:
             chain = "input"
         else:
             chain = "forward"
         out.append(StopRule(chain=chain, iif=s_iface, oif=d_iface,
                             saddr=s_addr, daddr=d_addr,
-                            proto=proto, dport=dport, origin=origin))
+                            proto=proto, dport=dport, sport=sport,
+                            action=action, origin=origin))
     return out
 
 
@@ -2086,87 +2113,214 @@ def parse_routes(path, variables, interfaces, providers):
     return out
 
 
-_CT_ACTION_RE = re.compile(
-    r"^CT:helper:(?P<name>[^:()]+)(?:\((?P<opts>[^)]*)\))?"
-    r"(?::(?P<chains>[A-Za-z]+))?$")
-
-
+# The chains a ?FORMAT 3 action may end in: P prerouting, O output.
+_CT_CHAINS_RE = re.compile(r":(P|O|PO|OP)$")
+_CT_HELPER_RE = re.compile(
+    r"^CT:helper:(?P<name>[-\w.]+)(?:\((?P<opts>.+)\))?(?::(?P<level>.+))?$")
 _CT_SPEC_RE = re.compile(r"^[\w.:@/+,!~^&()\[\]-]+$")
 
+# The conntrack events ctevents may name (shorewall-conntrack(5)), as nft
+# spells them in ct event set.
+CT_EVENTS = {"new": "new", "related": "related", "destroy": "destroy",
+             "reply": "reply", "assured": "assured",
+             "protoinfo": "protoinfo", "helper": "helper", "mark": "mark",
+             "natseqinfo": "seqadj", "secmark": "secmark"}
 
-def _conntrack_spec(spec, column, line, fmt):
-    """Normalise a conntrack SOURCE or DEST column to '' (anything) or a
-    FORMAT 3 [interface][:]address-list specification. Formats 1 and 2 put
-    a zone in SOURCE; only the zone-free forms are accepted there."""
+
+def _ct_events(value, line):
+    names = [n for n in value.strip("()").split(",") if n]
+    if not names:
+        raise line.error("ctevents needs at least one event")
+    for name in names:
+        if name not in CT_EVENTS:
+            raise line.error(f"invalid ctevents event ({name}); the events "
+                             "are " + ", ".join(CT_EVENTS))
+    return tuple(CT_EVENTS[n] for n in names)
+
+
+def _ct_action(action, line):
+    """Parse a conntrack ACTION, its chain suffix already removed. Returns
+    (kind, helper name, events, log level, is a CT: entry)."""
+    m = re.match(r"^(NOTRACK|DROP|LOG)(?::(.+))?$", action)
+    if m:
+        kind, level = m.group(1).lower(), m.group(2) or ""
+        if kind == "log" and not level:
+            level = "info"              # LOG with no level logs at info
+        return kind, "", (), check_level(level, line), False
+    if re.match(r"^(NFLOG|ULOG)(\(.*\))?$", action):
+        # A netlink log group stands where the level would: NFLOG(1,0,1).
+        return "log", "", (), check_level(action, line), False
+    if re.match(r"^IP6?TABLES\(", action):
+        raise line.error("IPTABLES and IP6TABLES conntrack actions name an "
+                         "iptables target, which nftables cannot run")
+    if action == "CT:notrack":
+        return "notrack", "", (), "", True
+    m = _CT_HELPER_RE.match(action)
+    if m:
+        events = ()
+        for opt in _split_ct_options(m.group("opts") or ""):
+            key, sep, value = opt.partition("=")
+            if not sep:
+                raise line.error(f"invalid helper option ({opt})")
+            if key == "ctevents":
+                events = _ct_events(value, line)
+            elif key == "expevents":
+                raise line.error("expevents is not supported: nftables has "
+                                 "no setting for expectation events")
+            else:
+                raise line.error(f"invalid helper option ({opt})")
+        return ("helper", m.group("name"), events,
+                check_level(m.group("level") or "", line), True)
+    if action.startswith("CT:ctevents:"):
+        return ("ctevents", "", _ct_events(action[len("CT:ctevents:"):], line),
+                "", True)
+    if action.startswith("CT:expevents"):
+        raise line.error("expevents is not supported: nftables has no "
+                         "setting for expectation events")
+    raise line.error(f"invalid conntrack ACTION ({action})")
+
+
+def _split_ct_options(text):
+    """Split helper options at the commas outside parentheses, so
+    ctevents=(new,related),expevents=new is two options."""
+    out, depth, cur = [], 0, ""
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _ct_spec(spec, column, line):
+    """Check a conntrack SOURCE or DEST column: '' for anything, or an
+    [interface][:]address-list. It reaches the ruleset as an interface and
+    address match; admit only the characters those forms use."""
     if spec in ("-", ""):
         return ""
-    if fmt < 3:
-        if spec in ("all", "all-", "any"):
-            return ""
-        raise line.error(f"a zone in the conntrack {column} column (?FORMAT "
-                         f"{fmt}) is not supported; use ?FORMAT 3 with an "
-                         "interface or address")
-    # The column reaches the ruleset as an interface and address match;
-    # admit only the characters those forms use.
     if not _CT_SPEC_RE.match(spec):
         raise line.error(f"cannot parse conntrack {column} {spec}")
     return spec
 
 
-def parse_conntrack(path, variables, interfaces):
-    """The conntrack file: conntrack helper assignments. Columns ACTION
-    SOURCE DEST PROTO DPORT SPORT USER SWITCH (shorewall-conntrack(5)).
+def parse_conntrack(path, variables, interfaces, fw_zone=None, zones=None):
+    """The conntrack file: rules for the netfilter raw table, which act on
+    a packet before or as its connection is first tracked. Columns ACTION
+    SOURCE DEST PROTO DPORT SPORT USER SWITCH (shorewall-conntrack(5)); a
+    ?FORMAT 1 file has no ACTION column and every entry is NOTRACK.
     Anything we do not implement fails loudly."""
     del interfaces
+    zones = set(zones or ())
     out = []
     for line in read_file(path, variables, max_format=3):
         cols = split_columns(line.text, line.path, line.lineno)
+        fmt = line.fmt
+        # Earlier releases read a CT: entry in a file with no ?FORMAT line
+        # as a FORMAT 3 action bound to both chains. Keep doing that rather
+        # than break a working file; anything else there is FORMAT 1.
+        legacy = fmt == 1 and cols[0].startswith("CT:")
+        if fmt == 1 and not legacy:
+            cols = ["NOTRACK"] + cols
         action = cols[0]
-        base = action.split(":")[0].partition("(")[0]
-        if base == "NOTRACK" or action.startswith("CT:notrack"):
-            raise line.error("notrack rules not supported yet")
-        # ?FORMAT 1, the default, has no ACTION column: every entry is a
-        # notrack rule and its first column is the source. Earlier releases
-        # read a CT: entry in a file with no ?FORMAT line as an action all
-        # the same, so keep doing that rather than break a working file.
-        if line.fmt < 2 and not action.startswith("CT:"):
-            raise line.error("notrack rules not supported yet (a conntrack "
-                             "file without ?FORMAT 2 or 3 holds only those)")
-        m = _CT_ACTION_RE.match(action)
-        if not m:
-            raise line.error(f"unsupported conntrack action {action}")
-        if m.group("opts"):
-            raise line.error("conntrack helper options (ctevents, expevents) "
-                             "not supported yet")
-        # FORMAT 3 names the chains in a suffix and defaults to PREROUTING.
-        # FORMAT 2 takes them from the source zone; the only source accepted
-        # there is every zone, the firewall included, so both chains.
-        hooks = (m.group("chains") or ("P" if line.fmt >= 3 else "PO")).upper()
-        if not hooks or set(hooks) - set("PO"):
-            raise line.error(f"conntrack chain designator must be P, O or "
-                             f"PO, not {m.group('chains')}")
 
         def col(n):
             return cols[n] if len(cols) > n and cols[n] != "-" else ""
 
-        source = _conntrack_spec(col(1), "SOURCE", line, line.fmt)
-        dest = _conntrack_spec(col(2), "DEST", line, line.fmt)
-        protos, dport, sport = col(3), col(4), col(5)
-        if col(6):
-            raise line.error("conntrack USER column not supported yet")
+        chains = ""
+        m = _CT_CHAINS_RE.search(action)
+        if m and (fmt >= 3 or legacy or col(1) in ("", "all")):
+            chains = m.group(1)
+            action = action[:m.start()]
+        elif m and fmt == 2:
+            raise line.error("a chain designator needs ?FORMAT 3; in ?FORMAT "
+                             "2 the SOURCE zone chooses the chain")
+        kind, helper, events, level, is_ct = _ct_action(action, line)
+
         if col(7):
             raise line.error("conntrack SWITCH column not supported yet")
-        if not protos:
-            raise line.error("helper assignment needs a PROTO")
+        user = col(6)
+        if user:
+            valid.user_list(user, line, "conntrack user")
+        dest = _ct_spec(col(2), "DEST", line)
+        dport, sport = col(4), col(5)
         for port in (dport, sport):
             for item in (port.split(",") if port else []):
                 valid.safe_token(item, line, "conntrack port")
+
+        # Where the rule goes. FORMAT 3 names the chains in the action and
+        # SOURCE is an interface or addresses. FORMATs 1 and 2 put a zone in
+        # SOURCE: the firewall zone means the output chain, any other zone
+        # the prerouting chain for that zone's interfaces.
+        placements = []                 # (zone, source spec, hooks)
+        raw_source = col(1)
+        if fmt >= 3 or legacy:
+            hooks = chains or ("PO" if legacy else "P")
+            placements.append(("", _ct_spec(raw_source, "SOURCE", line),
+                               "PO" if hooks in ("PO", "OP") else hooks))
+        else:
+            zone, _, rest = raw_source.partition(":")
+            rest = _ct_spec(rest, "SOURCE", line)
+            if zone in ("", "all", "any", "all-"):
+                if chains:
+                    # all with an explicit suffix, as earlier releases took.
+                    placements.append(("", rest,
+                                       "PO" if chains in ("PO", "OP")
+                                       else chains))
+                else:
+                    names = [z for z in sorted(zones) if z != fw_zone]
+                    if zone != "all-" and fw_zone:
+                        names.append(fw_zone)
+                    if not names:
+                        placements.append(("", rest, "PO"))
+                    for name in names:
+                        placements.append(
+                            (name, rest, "O" if name == fw_zone else "P"))
+            else:
+                zone = fw_zone if zone == "$FW" else zone
+                if zones and zone not in zones:
+                    raise line.error(f"unknown zone {zone}")
+                placements.append((zone, rest,
+                                   "O" if zone == fw_zone else "P"))
+        if user and any("P" in hooks for _, _, hooks in placements):
+            raise line.error("USER is only allowed where the rule is for "
+                             "traffic the firewall originates: the O chain, "
+                             "or a SOURCE of $FW")
+
+        protos = col(3).split(",") if col(3) else [""]
+        if kind in ("helper",) and not col(3):
+            raise line.error("helper assignment needs a PROTO")
         origin = f"{os.path.basename(line.path)}:{line.lineno}"
-        for proto in protos.split(","):
-            helper, proto = helpers.resolve(m.group("name"), proto, line)
-            out.append(HelperRule(helper=helper, proto=proto, dport=dport,
-                                  sport=sport, hooks=hooks, source=source,
-                                  dest=dest, origin=origin))
+        for proto in protos:
+            # tcp:syn matches only the SYN that opens a connection, tcp:all
+            # every packet. A CT entry on tcp means tcp:syn unless it says
+            # tcp:all (shorewall-conntrack(5)).
+            proto, _, qualifier = proto.partition(":")
+            is_tcp = proto.lower() in ("tcp", "6")
+            if qualifier and (qualifier not in ("syn", "all") or not is_tcp):
+                raise line.error(f"invalid PROTO ({proto}:{qualifier}); only "
+                                 "tcp takes :syn or :all")
+            syn = is_tcp and (qualifier == "syn"
+                              or (is_ct and qualifier != "all"))
+            if (dport or sport) and not proto:
+                raise line.error("a port needs a PROTO")
+            name = ""
+            if kind == "helper":
+                name, proto = helpers.resolve(helper, proto, line)
+            elif proto:
+                valid.safe_token(proto, line, "conntrack protocol")
+            for zone, source, hooks in placements:
+                out.append(CtRule(
+                    action=kind, proto=proto, dport=dport, sport=sport,
+                    hooks=hooks, origin=origin, source=source, dest=dest,
+                    zone=zone, helper=name, events=events, syn=syn,
+                    user=user, loglevel=level))
     return out
 
 

@@ -319,7 +319,7 @@ def main():
                   "lsm-once-proof.sh", "units-unit.py", "copy-unit.py",
                   "routing-unit.py", "diag-unit.py", "tc-unit.py",
                   "user-unit.py", "trace-unit.py", "log-unit.py",
-                  "helpers-unit.py", "sets-unit.py",
+                  "helpers-unit.py", "conntrack-unit.py", "sets-unit.py",
                   "docs-proof.py"):
         name = proof.replace(".sh", "")
         r = sh([os.path.join(HARNESS, proof)])

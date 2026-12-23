@@ -19,7 +19,7 @@ parsers, and by test.
 | masq | Legacy SNAT format, folded into the snat model. |
 | snat | SNAT and MASQUERADE, address and port targets, random/persistent/detect, FORMAT 2, per-source and per-dest, mark and user. |
 | mangle | MARK, DSCP, CLASSIFY with P F T I O chain designators. |
-| conntrack | CT:helper assignments as ct helper objects, with the P and O chain designators and the SOURCE, DEST, PROTO, DPORT and SPORT columns (interface, address list, exclusion, +ipset, ~MAC). The stock file ships in the skeleton and is governed by AUTOHELPERS and HELPERS. The script loads each helper's NAT module before the ruleset. NOTRACK, DROP, the logging actions, helper options, USER, SWITCH and zone sources (?FORMAT 1 and 2) are rejected. |
+| conntrack | All three formats. CT:helper (with ctevents and a log level) and CT:ctevents as ct helper objects and ct event set, in chains after tracking. NOTRACK, CT:notrack, DROP, LOG and NFLOG, with log levels, in chains at the raw priority. The P and O chain designators; a zone in SOURCE for ?FORMAT 1 and 2, with all and all-; the SOURCE, DEST, PROTO (lists, tcp:syn, tcp:all), DPORT, SPORT and USER columns. The stock file ships in the skeleton and is governed by AUTOHELPERS and HELPERS. The script loads each helper's NAT module before the ruleset. IPTABLES()/IP6TABLES(), expevents and the SWITCH column are rejected. |
 | accounting | ACCOUNT per-host counter sets and name:COUNT named counters. |
 | providers | Multi-ISP route tables, marks, balance, gateway detect. |
 | rtrules | All source forms, comma lists, mark column, persistent. |

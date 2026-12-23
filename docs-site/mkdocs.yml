@@ -84,6 +84,7 @@ nav:
       - Multiple zones on one interface: how-to/multiple-zones.md
       - Custom actions and macros: how-to/actions.md
       - Connection tracking helpers: how-to/helpers.md
+      - Bypassing connection tracking: how-to/notrack.md
   - Reference:
       - Configuration files: reference/configuration-files.md
       - 'shorewall (command)': reference/shorewall.md

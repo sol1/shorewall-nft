@@ -197,8 +197,10 @@ check("no ?FORMAT line: CT: entries still work, as in earlier releases",
                                             "helper_ftp_tcp"}
       and assigned(rs, "helper_output") == {"helper_ftp_tcp"},
       [ln for ln in rs.splitlines() if "ct helper set" in ln])
-check("no ?FORMAT line: a notrack-style entry is refused",
-      "notrack" in error(conntrack="net 10.0.0.0/8 tcp 80\n"))
+rs, sc = build(conntrack="net - tcp 80\n")
+check("no ?FORMAT line: any other entry is a FORMAT 1 notrack rule",
+      'iifname "eth0" tcp dport 80 notrack' in rs,
+      [ln for ln in rs.splitlines() if "notrack" in ln])
 
 rs, sc = build(conntrack="?FORMAT 3\nCT:helper:sip:P "
                          "LOC_IF:10.0.1.0/24 198.51.100.7 udp 5060\n")
@@ -244,9 +246,14 @@ check("a DEST interface cannot be matched in prerouting",
 check("a SOURCE interface cannot be matched in output",
       "OUTPUT" in error(conntrack="?FORMAT 3\n"
                                   "CT:helper:sip:PO LOC_IF - udp 5060\n"))
-check("a zone source (FORMAT 2) is refused, pointing at FORMAT 3",
-      "FORMAT 3" in error(conntrack="?FORMAT 2\n"
-                                    "CT:helper:sip loc - udp 5060\n"))
+rs, sc = build(conntrack="?FORMAT 2\nCT:helper:sip loc - udp 5060\n")
+check("a zone source (FORMAT 2) binds the helper to the zone's interface",
+      'iifname "eth1" udp dport 5060 ct helper set "helper_sip_udp"' in rs
+      and "chain helper_output" not in rs,
+      [ln for ln in rs.splitlines() if "ct helper set" in ln])
+check("an unknown zone in SOURCE (FORMAT 2) is an error",
+      "unknown zone" in error(conntrack="?FORMAT 2\n"
+                                        "CT:helper:sip dmz - udp 5060\n"))
 check("an unknown helper is an error naming the helpers",
       "unrecognized helper" in error(
           conntrack="?FORMAT 3\nCT:helper:bogus - - udp 1\n"))
@@ -255,19 +262,41 @@ check("the wrong protocol for a helper is an error",
           conntrack="?FORMAT 3\nCT:helper:ftp - - udp 21\n"))
 check("a helper entry needs a PROTO",
       "PROTO" in error(conntrack="?FORMAT 3\nCT:helper:ftp - - - 21\n"))
-check("NOTRACK is still refused, loudly",
-      "notrack" in error(conntrack="?FORMAT 3\nNOTRACK - - tcp 80\n"))
-check("CT:notrack is still refused",
-      "notrack" in error(conntrack="?FORMAT 3\nCT:notrack:P - - tcp 80\n"))
-check("helper options are refused",
-      "options" in error(
+rs, sc = build(conntrack="?FORMAT 3\nCT:helper:ftp:P - - tcp 21\n")
+check("a helper on tcp is attached by the SYN, as upstream",
+      'tcp dport 21 tcp flags & (fin|syn|rst|ack) == syn ct helper set'
+      in rs, [ln for ln in rs.splitlines() if "ct helper set" in ln])
+rs, sc = build(conntrack="?FORMAT 3\nCT:helper:ftp:P - - tcp:all 21\n")
+check("tcp:all attaches on any packet",
+      'tcp dport 21 ct helper set' in rs)
+rs, sc = build(conntrack="?FORMAT 3\n"
+                         "CT:helper:ftp(ctevents=(new,destroy)):info:P "
+                         "- - tcp 21\n")
+check("a helper entry takes ctevents and a log level",
+      'syn ct event set new,destroy comment' in rs
+      and 'syn log prefix "shorewall:PREROUTING:helper:" level info '
+      'ct helper set "helper_ftp_tcp" comment' in rs
+      and rs.index("ct event set new,destroy") <
+      rs.index('info ct helper set "helper_ftp_tcp"'),
+      [ln for ln in rs.splitlines() if "tcp dport 21" in ln])
+check("the expevents helper option is refused, with the reason",
+      "expevents" in error(
           conntrack="?FORMAT 3\nCT:helper:ftp(expevents=new) - - tcp 21\n"))
-check("a bad chain designator is an error",
-      "designator" in error(
-          conntrack="?FORMAT 3\nCT:helper:ftp:X - - tcp 21\n"))
-check("the USER column is refused",
+check("an unknown helper option is an error",
+      "invalid helper option" in error(
+          conntrack="?FORMAT 3\nCT:helper:ftp(bogus=1) - - tcp 21\n"))
+check("a bad log level on a helper entry is an error",
+      error(conntrack="?FORMAT 3\nCT:helper:ftp:X - - tcp 21\n") != "")
+rs, sc = build(conntrack="?FORMAT 3\nCT:helper:ftp:O - - tcp 21 - root\n")
+check("the USER column is matched in the output chain",
+      "meta skuid root ct helper set" in rs,
+      [ln for ln in rs.splitlines() if "ct helper set" in ln])
+check("the USER column is refused in the prerouting chain",
       "USER" in error(
-          conntrack="?FORMAT 3\nCT:helper:ftp:O - - tcp 21 - root\n"))
+          conntrack="?FORMAT 3\nCT:helper:ftp:P - - tcp 21 - root\n"))
+check("the SWITCH column is refused",
+      "SWITCH" in error(
+          conntrack="?FORMAT 3\nCT:helper:ftp:P - - tcp 21 - - sw\n"))
 check("a metacharacter in SOURCE is refused",
       "cannot parse" in error(
           conntrack='?FORMAT 3\nCT:helper:ftp "x" - tcp 21\n'))

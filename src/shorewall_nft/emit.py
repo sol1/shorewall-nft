@@ -29,8 +29,8 @@ def helpers_in_use(cfg):
     """The names of the conntrack helpers the ruleset assigns, from the
     conntrack file and from rules, for the family being compiled."""
     v6 = cfg.family == 6
-    names = {h.helper for h in cfg.helpers
-             if not (v6 and helpers.ipv4_only(h.helper))}
+    names = {h.helper for h in cfg.conntrack if h.action == "helper"
+             and not (v6 and helpers.ipv4_only(h.helper))}
     names |= {r.helper for r in cfg.rules if _assigns_helper(r, cfg.family)}
     return sorted(names)
 
@@ -859,11 +859,13 @@ def _collect_sets(cfg, sink):
             _match_addr(a.saddr, "saddr", ipkw, sink)
         if a.daddr:
             _match_addr(a.daddr, "daddr", ipkw, sink)
-    for h in cfg.helpers:
+    for h in cfg.conntrack:
         if h.source:
             _match_addr(h.source, "saddr", ipkw, sink, ifmap)
         if h.dest:
             _match_addr(h.dest, "daddr", ipkw, sink, ifmap)
+        if h.user:
+            _user_alts(h.user, sink)
 
 
 def _set_declaration(cfg, defn, addr_type):
@@ -2023,54 +2025,138 @@ class Emitter:
         # table. They only ever matched IPv4 traffic anyway, so drop them
         # from the IPv6 ruleset.
         v6 = self.cfg.family == 6
-        return [h for h in self.cfg.helpers
-                if not (v6 and helpers.ipv4_only(h.helper))]
+        return [h for h in self.cfg.conntrack if h.action == "helper"
+                and not (v6 and helpers.ipv4_only(h.helper))]
 
     def _helpers(self):
-        rules = self._file_helpers()
-        if not rules:
+        """The conntrack file. Its entries are of two kinds, and each kind
+        needs its own place in the packet's path.
+
+        NOTRACK, DROP and LOG act before connection tracking sees the
+        packet, so they go in chains at the raw priority, where upstream
+        puts the whole file. A helper or a ctevents setting acts on the
+        connection's tracking entry, which exists only once tracking has
+        run (priority -200), and must be in place before the connection is
+        confirmed at the end of postrouting; those go in chains at the
+        filter priority. In both, the entries keep the file's order."""
+        v6 = self.cfg.family == 6
+        tracked = [h for h in self.cfg.conntrack
+                   if h.action in ("helper", "ctevents")
+                   and not (v6 and h.action == "helper"
+                            and helpers.ipv4_only(h.helper))]
+        untracked = [h for h in self.cfg.conntrack
+                     if h.action in ("notrack", "drop", "log")]
+        if not tracked and not untracked:
             return
         self.out("")
         seen = {}
-        for h in rules:
+        for h in tracked:
             key = (h.helper, h.proto)
-            if key in seen:
+            if h.action != "helper" or key in seen:
                 continue
             seen[key] = _helper_obj_name(h.helper, h.proto)
             self.out(f"ct helper {seen[key]} {{", 1)
             self.out(f'type "{h.helper}" protocol {h.proto};', 2)
             self.out("}", 1)
-        # The helper is attached after conntrack has created the entry
-        # (priority -200) and before the connection is confirmed at the end
-        # of postrouting, so the filter priority serves in both hooks.
-        for hook, letter in (("prerouting", "P"), ("output", "O")):
-            hooked = [h for h in rules if letter in h.hooks]
-            if not hooked:
-                continue
-            self.out(f"chain helper_{hook} {{", 1)
-            self.out(f"type filter hook {hook} priority "
-                     f"{self._prio('filter')};", 2)
-            for h in hooked:
-                name = seen[(h.helper, h.proto)]
-                comment = f' comment "{h.origin}"' if h.origin else ""
-                match = []
-                if h.source:
-                    match.append(self._helper_side(h, "saddr", hook))
-                if h.dest:
-                    match.append(self._helper_side(h, "daddr", hook))
-                if h.dport or h.sport:
-                    if h.sport:
-                        match.append(f"{h.proto} sport {_ports(h.sport)}")
-                    if h.dport:
-                        match.append(f"{h.proto} dport {_ports(h.dport)}")
-                else:
-                    match.append(f"meta l4proto {h.proto}")
-                self.out(f'{" ".join(match)} ct helper set "{name}"'
-                         f"{comment}", 2)
-            self.out("}", 1)
-            self.out("")
+        for rules, prefix, prio in ((untracked, "raw", "raw"),
+                                    (tracked, "helper", "filter")):
+            for hook, letter in (("prerouting", "P"), ("output", "O")):
+                hooked = [h for h in rules if letter in h.hooks]
+                if not hooked:
+                    continue
+                self.out(f"chain {prefix}_{hook} {{", 1)
+                self.out(f"type filter hook {hook} priority "
+                         f"{self._prio(prio)};", 2)
+                for h in hooked:
+                    for line in self._ct_rule_lines(h, hook, seen):
+                        self.out(line, 2)
+                self.out("}", 1)
+                self.out("")
 
-    def _helper_side(self, h, side, hook):
+    def _ct_rule_lines(self, h, hook, helper_objects):
+        """The nft rules for one conntrack entry in one hook. An entry
+        becomes several rules when its zone has several interfaces or its
+        USER column lists alternatives."""
+        ipkw = "ip6" if self.cfg.family == 6 else "ip"
+        comment = f' comment "{h.origin}"' if h.origin else ""
+        # What the rule does, after an optional log statement.
+        if h.action == "helper":
+            name = helper_objects[(h.helper, h.proto)]
+            verdict = f'ct helper set "{name}"'
+            disposition = "helper"
+        elif h.action == "ctevents":
+            verdict = f"ct event set {','.join(h.events)}"
+            disposition = "helper"
+        elif h.action == "notrack":
+            verdict, disposition = "notrack", "notrack"
+        elif h.action == "drop":
+            verdict, disposition = "drop", "DROP"
+        else:
+            verdict, disposition = "", "LOG"
+        # The log prefix names the chain as upstream does: the zone's
+        # notrack chain for a zone entry, else the raw table's own chain.
+        label = f"{h.zone}_notrk" if h.zone else hook.upper()
+        log = loglevel.statement(f"shorewall:{label}:{disposition}:",
+                                 h.loglevel) if h.loglevel else ""
+        tail = f"{log}{verdict}".rstrip()
+
+        # Where it comes from: the zone's interfaces and hosts in
+        # prerouting (nothing in output, where the zone is the firewall),
+        # narrowed by the SOURCE column.
+        sources = [""]
+        if h.zone and hook == "prerouting":
+            sources = []
+            for iface, nets in self._zone_sources(h.zone):
+                parts = [t for t in [_if_match("iifname", iface)] if t]
+                if nets:
+                    parts.append(f"{ipkw} saddr {_addr_set(nets)}")
+                sources.append(" ".join(parts))
+            if not sources:
+                raise ConfigError(f"{h.origin}: zone {h.zone} has no "
+                                  "interface to match")
+        match = []
+        if h.source:
+            match.append(self._ct_side(h, "saddr", hook))
+        if h.dest:
+            match.append(self._ct_side(h, "daddr", hook))
+        if h.action == "helper":
+            # The helper's own transport, always tcp or udp.
+            if h.sport:
+                match.append(f"{h.proto} sport {_ports(h.sport)}")
+            if h.dport:
+                match.append(f"{h.proto} dport {_ports(h.dport)}")
+            if not (h.sport or h.dport):
+                match.append(f"meta l4proto {h.proto}")
+            protos = [" ".join(match)]
+        else:
+            alts = _netmap_proto_matches(h, self.cfg.family)
+            # A tcp or udp port match already implies the protocol.
+            lead = f"meta l4proto {h.proto.lower()} "
+            if h.proto.lower() in ("tcp", "udp") and (h.sport or h.dport):
+                alts = [a[len(lead):] if a.startswith(lead) else a
+                        for a in alts]
+            if h.syn and alts == [lead.strip()]:
+                alts = [""]             # the flags match implies tcp
+            protos = [" ".join(match + [a]).strip() for a in alts]
+        syn = "tcp flags & (fin|syn|rst|ack) == syn" if h.syn else ""
+        users = _user_alts(h.user, self.sets) if h.user else [""]
+        # A helper entry with ctevents is two rules, the events first. An
+        # older nft (1.0.2) cannot parse two ct statements in one rule, and
+        # neither statement ends the chain, so the effect is the same.
+        tails = [tail]
+        if h.action == "helper" and h.events:
+            tails.insert(0, f"ct event set {','.join(h.events)}")
+        lines = []
+        for source in sources:
+            for proto in protos:
+                for user in users:
+                    for t in tails:
+                        body = " ".join(x for x in (source, proto, syn,
+                                                    user, t) if x)
+                        lines.append(f"{body}{comment}")
+        return lines
+
+    def _ct_side(self, h, side, hook):
         """The match for a conntrack SOURCE or DEST column. An interface is
         only known on one side of each hook: the arriving one in prerouting,
         the leaving one in output."""
@@ -2843,12 +2929,18 @@ def _stop_rule(rule, family):
         m.append(f"{ipkw} daddr {_addr_set(rule.daddr)}")
     proto = rule.proto.lower()
     if proto in ("tcp", "udp"):
-        m.append(f"{proto} dport {_ports(rule.dport)}" if rule.dport
-                 else f"meta l4proto {proto}")
+        if rule.sport:
+            m.append(f"{proto} sport {_ports(rule.sport)}")
+        if rule.dport:
+            m.append(f"{proto} dport {_ports(rule.dport)}")
+        if not (rule.sport or rule.dport):
+            m.append(f"meta l4proto {proto}")
     elif proto:
         m.append(f"meta l4proto {proto}")
     comment = f' comment "{rule.origin}"' if rule.origin else ""
-    return " ".join(m) + f" accept{comment}"
+    verdict = {"ACCEPT": "accept", "NOTRACK": "notrack",
+               "DROP": "drop"}[rule.action]
+    return " ".join(m + [verdict]) + comment
 
 
 def render_stop(cfg):
@@ -2917,6 +3009,19 @@ def render_stop(cfg):
             lines.append(f"        {b}")
         lines.append("    }")
         lines.append("")
+
+    # NOTRACK and DROP entries of stoppedrules act before connection
+    # tracking, as upstream has them in the raw table.
+    for hook in ("prerouting", "output"):
+        body = [_stop_rule(r, cfg.family) for r in cfg.stoppedrules
+                if r.chain == f"raw_{hook}"]
+        if body:
+            prio = _priority_token("raw", named_priority)
+            lines.append(f"    chain raw_{hook} {{")
+            lines.append(f"        type filter hook {hook} priority {prio};")
+            lines += [f"        {b}" for b in body]
+            lines.append("    }")
+            lines.append("")
 
     dhcp_ifaces = [i for i in cfg.interfaces if i.options.get("dhcp")]
 

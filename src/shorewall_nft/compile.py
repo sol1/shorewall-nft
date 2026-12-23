@@ -129,7 +129,7 @@ class Config:
         self.snat = []
         self.dnat = []
         self.stoppedrules = []
-        self.helpers = []
+        self.conntrack = []       # conntrack file entries, as CtRule
         self.dynamic_set_auto_merge = False
         self.accounting = []
         self.ipsets = {}
@@ -327,10 +327,12 @@ def load(confdir, family=4):
                                        cfg.interfaces)
     if os.path.exists(_path(confdir, "stoppedrules")):
         cfg.stoppedrules = parsers.parse_stoppedrules(
-            _path(confdir, "stoppedrules"), variables, cfg.interfaces)
+            _path(confdir, "stoppedrules"), variables, cfg.interfaces,
+            cfg.fw_zone)
     if os.path.exists(_path(confdir, "conntrack")):
-        cfg.helpers = parsers.parse_conntrack(
-            _path(confdir, "conntrack"), variables, cfg.interfaces)
+        cfg.conntrack = parsers.parse_conntrack(
+            _path(confdir, "conntrack"), variables, cfg.interfaces,
+            cfg.fw_zone, zone_names)
     if os.path.exists(_path(confdir, "accounting")):
         cfg.accounting = parsers.parse_accounting(
             _path(confdir, "accounting"), variables, cfg.interfaces)

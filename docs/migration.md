@@ -135,5 +135,7 @@ touched, so it is still there for the old Shorewall to read.
   those. The kernel modules that rewrite NATed FTP and SIP payloads
   (nf_nat_ftp, nf_nat_sip and the like) are loaded by shorewall start;
   there is no need to list them in /etc/modules.
-- In the conntrack file, NOTRACK and a zone in the SOURCE column are
-  not implemented and are rejected at check time.
+- The conntrack file is supported in all three formats, NOTRACK, DROP
+  and the logging actions included. IPTABLES() and IP6TABLES() entries,
+  expevents and the SWITCH column are not, and are rejected at check
+  time. NOTRACK and DROP in stoppedrules take effect.

@@ -1,11 +1,17 @@
 <!-- docs-proof: base=getting-started/two-interface.md -->
 # conntrack
 
-`/etc/shorewall/conntrack` attaches Netfilter connection tracking helpers to
-connections. A helper reads a protocol that carries addresses and ports inside
-its payload, such as FTP or SIP. It opens the data connections the protocol
-negotiates, and when the connection is NATed it rewrites the addresses in the
-payload to match.
+`/etc/shorewall/conntrack` holds rules that act on a packet before the kernel
+starts tracking its connection, or as it does. It has two uses.
+
+It attaches Netfilter connection tracking helpers to connections. A helper reads
+a protocol that carries addresses and ports inside its payload, such as FTP or
+SIP. It opens the data connections the protocol negotiates, and when the
+connection is NATed it rewrites the addresses in the payload to match.
+
+It exempts traffic from connection tracking altogether, with `NOTRACK`, or
+discards it before tracking, with `DROP`. See
+[Bypassing connection tracking](../how-to/notrack.md).
 
 ```text
 ?FORMAT 3
@@ -48,32 +54,88 @@ Two settings in [shorewall.conf](shorewall-conf.md) control it:
 
 To keep the stock file and use only SIP, set `HELPERS=sip`.
 
+## Actions
+
+`CT:helper:name`
+: Attach the helper `name` to the connection. On tcp the rule matches the SYN
+  that opens the connection; write the protocol as `tcp:all` to match every
+  packet. The name may be followed by `(ctevents=event,...)`.
+
+`NOTRACK`, `CT:notrack`
+: Do not track the packet. It is then filtered on its own, as described in
+  [Bypassing connection tracking](../how-to/notrack.md). The two are the same,
+  except that `CT:notrack` on tcp matches only the SYN unless the protocol is
+  written `tcp:all`.
+
+`DROP`
+: Discard the packet before it is tracked.
+
+`LOG`, `NFLOG(group)`
+: Log the packet and go on to the next entry. `LOG` logs at `info` unless a
+  level follows it.
+
+`CT:ctevents:event,...`
+: Report only these events for the connection to programs that listen for them.
+  The events are `new`, `related`, `destroy`, `reply`, `assured`, `protoinfo`,
+  `helper`, `mark`, `natseqinfo` and `secmark`.
+
+`NOTRACK`, `DROP` and `CT:helper:name` take a log level after a colon, as in
+`DROP:info`. The packet is logged, then the action is taken.
+
+An action may end in a colon and the chains to add the rule to: `P` for traffic
+arriving at the firewall (the default), `O` for traffic the firewall itself
+originates, `PO` for both. `DROP:info:P` has a level and a chain.
+
+The entries are applied in the order they appear. `NOTRACK`, `DROP` and `LOG`
+entries are applied before the kernel tracks the packet. Helper and `ctevents`
+entries are applied just after.
+
 ## Columns
 
-`ACTION`
-: `CT:helper:name`, optionally followed by a colon and the chains to add the rule
-  to: `P` for traffic arriving at the firewall (the default), `O` for traffic the
-  firewall itself originates, `PO` for both.
-
 `SOURCE`
-: Where the connection comes from. `-` for anywhere, an interface, an address or
+: Where the packet comes from. `-` for anywhere, an interface, an address or
   list of addresses, or `interface:address`. An address list may carry an
   exclusion (`10.0.0.0/8!10.1.1.1`), and may be a `+set` or a `~MAC`. An
   interface can be matched only in the `P` chain.
 
 `DEST`
-: Where the connection goes, in the same forms. An interface can be matched only
+: Where the packet goes, in the same forms. An interface can be matched only
   in the `O` chain.
 
 `PROTO`
-: The protocol, `tcp` or `udp`. Required, and it must be one the helper runs
-  over. A list such as `tcp,udp` makes one entry for each.
+: The protocol. A helper needs one, `tcp` or `udp`, and it must be one the
+  helper runs over. The other actions take any protocol, or `-` for all. A list
+  such as `tcp,udp` makes one entry for each. `tcp:syn` matches only the SYN
+  that opens a connection.
 
 `DPORT`, `SPORT`
-: The destination and source ports. `-` matches any port.
+: The destination and source ports. `-` matches any port. With `icmp`, `DPORT`
+  is the ICMP type.
 
-`USER`, `SWITCH`
+`USER`
+: The user or group that owns the socket, in the forms the
+  [rules](rules.md) file takes. Only in the `O` chain.
+
+`SWITCH`
 : Not supported. A value here is an error.
+
+## Older formats
+
+A file with `?FORMAT 2` names a zone in the `SOURCE` column, and the zone
+chooses the chain: `$FW` means traffic the firewall originates, any other zone
+means traffic arriving on that zone's interfaces. The zone may be followed by a
+colon and an interface or addresses. `all` means every zone, and `all-` every
+zone but the firewall. The action takes no chain.
+
+```text
+?FORMAT 2
+#ACTION    SOURCE             DEST   PROTO   DPORT
+NOTRACK    net                -      udp     123
+NOTRACK    loc:10.0.1.0/24    -      udp     514
+```
+
+A file with `?FORMAT 1`, or no `?FORMAT` line, has no `ACTION` column. Every
+entry is a `NOTRACK` rule and the first column is the source zone.
 
 ## Helpers
 
@@ -117,16 +179,21 @@ A module that cannot be loaded is a warning, not an error.
 
 ## Differences from Shorewall
 
-- `NOTRACK`, `CT:notrack`, `DROP` and the logging and `IPTABLES` actions are not
-  supported. An entry using one is an error.
-- The helper options `ctevents` and `expevents` are not supported.
-- A zone in the `SOURCE` column, the `?FORMAT 1` and `?FORMAT 2` form, is not
-  supported. Use `?FORMAT 3` with an interface or an address. `all` is accepted.
+- `IPTABLES(target)` and `IP6TABLES(target)` name an iptables target, which
+  nftables cannot run. They are an error.
+- `expevents`, as an action or as a helper option, has no nftables equivalent.
+  It is an error.
+- The `SWITCH` column is not supported.
 - `sip` may be used with `tcp` as well as `udp`.
+- A file with no `?FORMAT` line whose entries begin `CT:` is read as
+  `?FORMAT 3`, bound to both chains, as earlier releases of shorewall-nft read
+  it.
 
 ## See also
 
 - [Connection tracking helpers](../how-to/helpers.md), a guide to SIP and FTP
   through NAT.
+- [Bypassing connection tracking](../how-to/notrack.md), a guide to
+  `NOTRACK`.
 - [rules](rules.md), where the `HELPER` column attaches a helper to one rule.
 - [shorewall.conf](shorewall-conf.md), for `AUTOHELPERS` and `HELPERS`.

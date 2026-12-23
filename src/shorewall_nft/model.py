@@ -272,16 +272,22 @@ class NetmapRule:
 
 
 @dataclass
-class HelperRule:
-    """A conntrack helper assignment from the conntrack file."""
-    helper: str               # kernel helper name, e.g. ftp
-    proto: str
+class CtRule:
+    """One entry of the conntrack file, resolved to an action."""
+    action: str               # helper, ctevents, notrack, drop or log
+    proto: str = ""           # one protocol, or '' for any
     dport: str = ""
+    sport: str = ""
     hooks: str = "P"          # P prerouting, O output
     origin: str = ""
-    sport: str = ""
     source: str = ""          # SOURCE column: [interface][:]address-list
     dest: str = ""            # DEST column, same form
+    zone: str = ""            # source zone (?FORMAT 1 and 2), or ''
+    helper: str = ""          # kernel helper name, for action helper
+    events: tuple = ()        # conntrack events to report, nft names
+    syn: bool = False         # match only the tcp SYN that opens a connection
+    user: str = ""            # USER column, output chain only
+    loglevel: str = ""        # log level, checked; '' logs nothing
 
 
 @dataclass
@@ -302,7 +308,8 @@ class AcctRule:
 @dataclass
 class StopRule:
     """One stoppedrules entry, resolved to a hook chain."""
-    chain: str                # input, output or forward
+    chain: str                # input, output or forward; raw_prerouting or
+                              # raw_output for a NOTRACK or DROP entry
     iif: str = ""             # physical interface match
     oif: str = ""
     saddr: str = ""
@@ -310,6 +317,8 @@ class StopRule:
     proto: str = ""
     dport: str = ""
     origin: str = ""
+    sport: str = ""
+    action: str = "ACCEPT"    # ACCEPT, NOTRACK or DROP
 
 
 @dataclass

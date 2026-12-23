@@ -1,0 +1,8 @@
+#
+# Shorewall -- /etc/shorewall/conntrack
+#
+?FORMAT 3
+#ACTION		SOURCE	DEST	PROTO	DPORT		SPORT
+NOTRACK:P	-	-	udp	5300,5301
+NOTRACK:O	-	-	udp	-		5300,5301
+DROP:P		-	-	udp	5302

@@ -1,0 +1,59 @@
+description = "NOTRACK and DROP in the conntrack file. Port 5300 is untracked in both directions and has a rule for each, the request in and the reply out by source port, so it works. Port 5301 is untracked too but has no rule for the reply; an untracked reply is not an established packet, so the $FW to net policy rejects it. Port 5302 is accepted by the rules but dropped in the conntrack file, which acts first. Port 5303 is tracked as usual and its reply is accepted as established. Upstream does the same with CT --notrack and DROP in the raw table, and both compilers agree on every probe."
+family = 4
+
+[[links]]
+node_a = "server"
+dev_a = "s0"
+addr_a = "10.0.2.2/24"
+node_b = "fw"
+dev_b = "eth0"
+addr_b = "10.0.2.1/24"
+
+[[links]]
+node_a = "client"
+dev_a = "c0"
+addr_a = "10.0.1.2/24"
+node_b = "fw"
+dev_b = "eth1"
+addr_b = "10.0.1.1/24"
+
+[routes]
+server = "10.0.2.1"
+client = "10.0.1.1"
+
+[[probes]]
+id = "untracked-with-reply-rule"
+from = "server"
+to = "fw"
+addr = "10.0.2.1"
+proto = "udp"
+port = 5300
+expect = "allow"
+
+[[probes]]
+id = "untracked-reply-has-no-rule"
+from = "server"
+to = "fw"
+addr = "10.0.2.1"
+proto = "udp"
+port = 5301
+expect = "drop"
+
+[[probes]]
+id = "dropped-before-tracking"
+from = "server"
+to = "fw"
+addr = "10.0.2.1"
+proto = "udp"
+port = 5302
+expect = "drop"
+
+[[probes]]
+id = "tracked-control"
+from = "server"
+to = "fw"
+addr = "10.0.2.1"
+proto = "udp"
+port = 5303
+expect = "allow"
+
