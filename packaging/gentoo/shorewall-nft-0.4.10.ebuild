@@ -7,7 +7,7 @@ DESCRIPTION="Shorewall firewall built on nftables, a drop-in replacement for Sho
 HOMEPAGE="https://github.com/sol1/shorewall-nft"
 SRC_URI="https://github.com/sol1/shorewall-nft/archive/refs/tags/v${PV}.tar.gz -> ${P}.tar.gz"
 
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="~amd64 ~arm64 ~x86"
 

@@ -3,7 +3,7 @@ Version:        0.4.10
 Release:        1%{?dist}
 Summary:        Shorewall firewall compiler for nftables
 
-License:        GPL-2.0-only
+License:        GPL-2.0-or-later
 URL:            https://github.com/sol1/shorewall-nft
 Source0:        %{name}-%{version}.tar.gz
 BuildArch:      noarch

@@ -24,7 +24,7 @@ PKG_MIRROR_HASH:=skip
 PKG_BUILD_DIR:=$(BUILD_DIR)/shorewall-nft-$(PKG_VERSION)
 
 PKG_MAINTAINER:=Dave Kempe <dave@sol1.com.au>
-PKG_LICENSE:=GPL-2.0-only
+PKG_LICENSE:=GPL-2.0-or-later
 PKG_LICENSE_FILES:=LICENSE
 
 include $(INCLUDE_DIR)/package.mk
