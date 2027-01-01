@@ -3,7 +3,7 @@
 [![CI](https://github.com/sol1/shorewall-nft/actions/workflows/ci.yml/badge.svg)](https://github.com/sol1/shorewall-nft/actions/workflows/ci.yml)
 [![Packages](https://github.com/sol1/shorewall-nft/actions/workflows/packages.yml/badge.svg)](https://github.com/sol1/shorewall-nft/actions/workflows/packages.yml)
 [![Release](https://img.shields.io/github/v/release/sol1/shorewall-nft)](https://github.com/sol1/shorewall-nft/releases/latest)
-[![License: GPL v2](https://img.shields.io/badge/License-GPLv2-blue.svg)](LICENSE)
+[![License: GPL v2 or later](https://img.shields.io/badge/License-GPLv2%2B-blue.svg)](LICENSE)
 
 Shorewall-nft is a reimplementation of the Shorewall firewall compiler. It generates
 nftables rulesets instead of iptables-restore input. It reads your existing
@@ -179,7 +179,15 @@ two-ISP-plus-backup example.
 
 ## License
 
-GPLv2, the same license as Shorewall. See LICENSE.
+shorewall-nft is free software. You can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 2 of the License or, at your option, any
+later version. This is the same license as Shorewall. The text of version 2
+is in LICENSE.
+
+The sample configurations under packaging/samples come from Shorewall and
+keep their own license, the GNU Lesser General Public License version 2.1 or
+later.
 
 ## Status
 
