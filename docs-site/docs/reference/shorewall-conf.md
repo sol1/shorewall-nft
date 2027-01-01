@@ -121,8 +121,10 @@ covered, honoring it is future work; none of them weakens the firewall.
 `CONFIG_PATH` is the search path for `?INCLUDE`. A bare file name is looked for
 next to the including file first, then in each `CONFIG_PATH` directory in order.
 A name with a slash is taken as written. `${CONFDIR}` and `${SHAREDIR}` in the
-value expand. `CONFIG_PATH` is not used to find the main configuration files;
-those are read from the directory given on the command line.
+value expand. `${CONFDIR}` is the parent of the configuration directory.
+`${SHAREDIR}` is the install's SHAREDIR, normally `/usr/share/shorewall-nft`.
+`CONFIG_PATH` is not used to find the main configuration files; those are
+read from the directory given on the command line.
 
 ## See also
 

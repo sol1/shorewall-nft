@@ -44,6 +44,11 @@ BEHAVIORAL_DEFAULTS = {
 # tc takes: TOS value to prio band for simple traffic shaping.
 TC_PRIOMAP_DEFAULT = "1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1"
 
+# Where the packages install the Python code and macro data. ${SHAREDIR} in a
+# CONFIG_PATH expands to this unless the caller, SWNFT_SHAREDIR or the
+# configuration says otherwise.
+SHAREDIR_DEFAULT = "/usr/share/shorewall-nft"
+
 
 def tc_priomap(variables):
     """TC_PRIOMAP as the prio qdisc takes it, read the way upstream does:
@@ -204,7 +209,7 @@ def _check_config_security(confdir, variables):
           "REQUIRE_SECURE_CONFIG=Yes to make this an error.", file=sys.stderr)
 
 
-def load(confdir, family=4):
+def load(confdir, family=4, sharedir=None):
     # A clean install has no configuration directory. Say so and point at the
     # wizard, rather than letting a file read fail with a traceback.
     if not os.path.isdir(confdir):
@@ -222,9 +227,11 @@ def load(confdir, family=4):
     # Seed the shorewallrc path anchors so a CONFIG_PATH written with
     # ${CONFDIR}/${SHAREDIR} expands to real directories. The config dir we
     # were given is ${CONFDIR}/<product>, so its parent is CONFDIR. These are
-    # defaults; shorewall.conf or params may set their own.
+    # defaults; shorewall.conf or params may set their own. A program that
+    # installs the code elsewhere passes sharedir, or sets SWNFT_SHAREDIR.
     variables["CONFDIR"] = os.path.dirname(os.path.abspath(confdir))
-    variables["SHAREDIR"] = "/usr/share/shorewall-nft"
+    variables["SHAREDIR"] = (sharedir or os.environ.get("SWNFT_SHAREDIR")
+                             or SHAREDIR_DEFAULT)
     conf = "shorewall6.conf" if family == 6 else "shorewall.conf"
     read_simple_vars(_path(confdir, conf), variables=variables)
     # Check permissions before reading params: it is sourced through bash, the
@@ -418,8 +425,9 @@ def load(confdir, family=4):
     return cfg
 
 
-def compile_config(confdir, out_path, family=4, script_path=None):
-    cfg = load(confdir, family)
+def compile_config(confdir, out_path, family=4, script_path=None,
+                   sharedir=None):
+    cfg = load(confdir, family, sharedir)
     text = emit.render(cfg)
     with open(out_path, "w") as f:
         f.write(text)
