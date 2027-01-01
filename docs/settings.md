@@ -110,8 +110,10 @@ CONFIG_PATH is not used to locate the main configuration files. Those are
 read from the configuration directory given on the command line. Only
 INCLUDE resolution consults it. The `${CONFDIR}` and `${SHAREDIR}`
 references common in a CONFIG_PATH value expand: CONFDIR defaults to the
-parent of the configuration directory, and either may be set in
-shorewall.conf or params.
+parent of the configuration directory, and SHAREDIR to the SHAREDIR of the
+install's shorewallrc, normally /usr/share/shorewall-nft. Either may be set
+in shorewall.conf or params. A program that uses shorewall-nft as a library
+can pass `sharedir` to `load()`, or set SWNFT_SHAREDIR.
 
 ## Including fragment directories
 

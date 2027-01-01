@@ -61,15 +61,16 @@ find "$DESTDIR$SHAREDIR/shorewall_nft" -name __pycache__ -type d \
     -exec rm -rf {} + 2>/dev/null || :
 
 # The shorewall and shorewall6 commands, thin wrappers that run the
-# package under the configured interpreter.
+# package under the configured interpreter. SWNFT_SHAREDIR carries this
+# shorewallrc's SHAREDIR through to ${SHAREDIR} in a CONFIG_PATH.
 install -d "$DESTDIR$SBINDIR"
 cat > "$DESTDIR$SBINDIR/shorewall" <<EOF
 #!/bin/sh
-PYTHONPATH="$SHAREDIR" exec "$PYTHON" -m shorewall_nft "\$@"
+SWNFT_SHAREDIR="$SHAREDIR" PYTHONPATH="$SHAREDIR" exec "$PYTHON" -m shorewall_nft "\$@"
 EOF
 cat > "$DESTDIR$SBINDIR/shorewall6" <<EOF
 #!/bin/sh
-SWNFT_FAMILY=6 PYTHONPATH="$SHAREDIR" exec "$PYTHON" -m shorewall_nft "\$@"
+SWNFT_FAMILY=6 SWNFT_SHAREDIR="$SHAREDIR" PYTHONPATH="$SHAREDIR" exec "$PYTHON" -m shorewall_nft "\$@"
 EOF
 chmod 0755 "$DESTDIR$SBINDIR/shorewall" "$DESTDIR$SBINDIR/shorewall6"
 say "commands -> $SBINDIR/shorewall, $SBINDIR/shorewall6"

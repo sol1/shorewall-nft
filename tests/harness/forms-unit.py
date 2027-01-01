@@ -1374,6 +1374,49 @@ except Exception as e:                                   # noqa: BLE001
 finally:
     shutil.rmtree(d)
 
+# --- ${SHAREDIR} in a CONFIG_PATH follows the caller. A program that installs
+#     the code somewhere other than /usr/share/shorewall-nft passes sharedir
+#     to load(), or sets SWNFT_SHAREDIR; the argument wins (github #61) ---
+d = build({"rules": "?INCLUDE extra.rules\n"})
+share = tempfile.mkdtemp(prefix="shorewall-nft-share-")
+other = tempfile.mkdtemp(prefix="shorewall-nft-share-")
+saved = os.environ.pop("SWNFT_SHAREDIR", None)
+try:
+    with open(os.path.join(d, "shorewall.conf"), "a") as f:
+        f.write('\nCONFIG_PATH="${SHAREDIR}/rules.d"\n')
+    for root, port in ((share, 2222), (other, 3333)):
+        os.makedirs(os.path.join(root, "rules.d"))
+        with open(os.path.join(root, "rules.d", "extra.rules"), "w") as f:
+            f.write(f"ACCEPT net $FW tcp {port}\n")
+    plain = build({})
+    try:
+        default = load(plain, 4).variables.get("SHAREDIR")
+    finally:
+        shutil.rmtree(plain)
+    by_arg = render(load(d, 4, sharedir=share))
+    os.environ["SWNFT_SHAREDIR"] = other
+    by_env = render(load(d, 4))
+    both = render(load(d, 4, sharedir=share))
+    if default != "/usr/share/shorewall-nft":
+        bad("SHAREDIR", f"the default changed: {default!r}")
+    elif "dport 2222" not in by_arg:
+        bad("SHAREDIR", "load(sharedir=) did not reach ${SHAREDIR}")
+    elif "dport 3333" not in by_env:
+        bad("SHAREDIR", "SWNFT_SHAREDIR did not reach ${SHAREDIR}")
+    elif "dport 2222" not in both or "dport 3333" in both:
+        bad("SHAREDIR", "SWNFT_SHAREDIR overrode the sharedir argument")
+    else:
+        ok("SHAREDIR: default kept, sharedir argument and SWNFT_SHAREDIR "
+           "both reach CONFIG_PATH, the argument wins")
+except Exception as e:                                   # noqa: BLE001
+    bad("SHAREDIR", f"{type(e).__name__}: {str(e)[:100]}")
+finally:
+    os.environ.pop("SWNFT_SHAREDIR", None)
+    if saved is not None:
+        os.environ["SWNFT_SHAREDIR"] = saved
+    for p in (d, share, other):
+        shutil.rmtree(p)
+
 # --- a site macro.<name> in a CONFIG_PATH directory is found, not only the
 #     shipped macros, so a migrated config with custom macros in a directory
 #     like /usr/local/share/shorewall compiles (github #30) ---
