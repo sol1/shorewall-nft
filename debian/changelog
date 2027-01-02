@@ -1,3 +1,15 @@
+shorewall-nft (0.4.11) unstable; urgency=medium
+
+  * Columns may be given by name, as in Shorewall: { proto=tcp, dport=22 }
+    at the end of a line, or ; proto:tcp dport:22. Every table file takes
+    the form, with upstream's column names. In rules, a single ; followed
+    by anything else is still raw nft.
+  * ${SHAREDIR} in CONFIG_PATH follows the install's shorewallrc. A program
+    using shorewall-nft as a library can pass sharedir to load() or set
+    SWNFT_SHAREDIR.
+
+ -- Dave Kempe <dave@sol1.com.au>  Sat, 02 Jan 2027 23:35:10 +1100
+
 shorewall-nft (0.4.10) unstable; urgency=medium
 
   * The conntrack file takes NOTRACK, DROP, LOG and NFLOG, with a log level on

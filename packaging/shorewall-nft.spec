@@ -1,5 +1,5 @@
 Name:           shorewall-nft
-Version:        0.4.10
+Version:        0.4.11
 Release:        1%{?dist}
 Summary:        Shorewall firewall compiler for nftables
 
@@ -227,6 +227,15 @@ exit 0
 %systemd_postun shorewall6-lite.service
 
 %changelog
+* Sat Jan 02 2027 Dave Kempe <dave@sol1.com.au> - 0.4.11-1
+- Columns may be given by name, as in Shorewall: { proto=tcp, dport=22 }
+  at the end of a line, or ; proto:tcp dport:22. Every table file takes
+  the form, with upstream's column names. In rules, a single ; followed
+  by anything else is still raw nft.
+- ${SHAREDIR} in CONFIG_PATH follows the install's shorewallrc. A program
+  using shorewall-nft as a library can pass sharedir to load() or set
+  SWNFT_SHAREDIR.
+
 * Wed Dec 23 2026 Lindsay Harvey <lindsay@sol1.com.au> - 0.4.10-1
 - The conntrack file takes NOTRACK, DROP, LOG and NFLOG, with a log level on
   NOTRACK, DROP and CT:helper. They were refused with "notrack rules not
