@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 
 from . import capabilities
 from .errors import ConfigError
@@ -281,39 +282,156 @@ def read_file(path, variables, max_format=2):
         raise ConfigError("?IF without ?ENDIF", path, lineno)
 
 
-def split_inline(text):
-    """Split a rule line at its first semicolon into the Shorewall
-    columns and the inline passthrough. Everything after the first
-    ';' (a lone ';' or the INLINE ';;') is raw nft, kept whole. Returns
-    (columns_text, inline_text_or_None)."""
-    i = text.find(";")
-    if i < 0:
-        return text, None
-    return text[:i], text[i:].lstrip(";").strip()
+# The alternate column/value form (configuration_file_basics, "Alternate
+# Specification of Column Values"). A pair is name=value, name=>value or
+# name:value. The pairs follow a single ';' or sit in a trailing {...}
+# block. Upstream does not take a '{' that follows &, @ or %.
+_PAIR_RE = re.compile(r"^(\w+)(?:=>?|:)(.+)$", re.S)
+_BRACES_RE = re.compile(r"^(\s*|.*[^&@%])\{(.*)\}\s*$", re.S)
 
 
-_OPTIONS_RE = re.compile(r"\s*\{([^}]*)\}\s*$")
+def _pair_words(text, path, lineno):
+    """Split pairs text at white space, honouring double quotes. A comma
+    next to a value is there for readability and is dropped, as upstream
+    does."""
+    words = []
+    cur = ""
+    quoted = False
+    for ch in text:
+        if ch == '"':
+            quoted = not quoted
+            cur += ch
+        elif ch.isspace() and not quoted:
+            if cur:
+                words.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if quoted:
+        raise ConfigError(f"mismatched quotes ({text.strip()})", path, lineno)
+    if cur:
+        words.append(cur)
+    return [w for w in (w.rstrip(",") for w in words) if w]
 
 
-def split_options(text, line):
-    """Split the trailing {option=value,...} block off a rules or macro line.
-    Returns (columns_text, helper). HELPER names the conntrack helper for the
-    rule, the same thing the HELPER column carries; COMMENT is cosmetic and
-    accepted. Any other option is an error, since ignoring it would change
-    what the rule does."""
-    m = _OPTIONS_RE.search(text)
+def _looks_like_pairs(text):
+    """True when every word of text has the name=value shape. Used to tell
+    pairs after a single ';' in a rule from a raw nft passthrough, which
+    never has that shape in every word."""
+    words = _pair_words(text, None, None)
+    return all(_PAIR_RE.match(w) for w in words)
+
+
+def parse_pairs(text, columns, path=None, lineno=None):
+    """Parse column/value pairs into a list of (position, value). COMMENT is
+    accepted in any file and dropped, since it is cosmetic. A name that is
+    not a column of this file is an error."""
+    known = sorted(columns) + ["comment"]
+    out = []
+    for word in _pair_words(text, path, lineno):
+        m = _PAIR_RE.match(word)
+        if not m:
+            raise ConfigError(f"invalid column/value pair ({word})",
+                              path, lineno)
+        name = m.group(1).lower()
+        if name not in known:
+            raise ConfigError(f"unknown column ({m.group(1)})", path, lineno)
+        value = m.group(2)
+        # Files written for earlier releases of shorewall-nft put the pairs
+        # in braces with only a comma between them: {helper=ftp,comment=x}.
+        # Split at a comma that starts another known name so they still
+        # compile.
+        head, *rest = re.split(r",(?=(?:" + "|".join(known) + r")(?:=>?|:))",
+                               value, flags=re.I)
+        if value.startswith('"') or head.endswith('"'):
+            if len(head) < 2 or not (head.startswith('"')
+                                     and head.endswith('"')):
+                raise ConfigError(f"invalid value ({head})", path, lineno)
+            head = head[1:-1]
+        if name != "comment":
+            out.append((columns[name], head))
+        if rest:
+            out.extend(parse_pairs(" ".join(rest), columns, path, lineno))
+    return out
+
+
+def apply_pairs(cols, pairs, columns, path=None, lineno=None):
+    """Place pairs into the column list, padding with '-' as needed. A pair
+    for a column that already has a value replaces it, with a warning, as
+    upstream does."""
+    cols = list(cols)
+    names = {}
+    for name, pos in columns.items():
+        names.setdefault(pos, name)
+    for pos, value in pairs:
+        while len(cols) <= pos:
+            cols.append("-")
+        if cols[pos] != "-" and cols[pos] != value:
+            where = f"{os.path.basename(path)}:{lineno}: " if path else ""
+            print(f"shorewall-nft: warning: {where}replacing {cols[pos]!r} "
+                  f"with {value!r} in the {names[pos].upper()} column",
+                  file=sys.stderr)
+        cols[pos] = value
+    return cols
+
+
+def _split_braces(text):
+    """Split a trailing {pairs} block off a line. Returns (columns_text,
+    pairs_text_or_None)."""
+    m = _BRACES_RE.match(text)
     if not m:
-        return text, ""
-    helper = ""
-    for kv in m.group(1).split(","):
-        k, _, v = kv.partition("=")
-        k = k.strip().upper()
-        v = v.strip().strip('"')
-        if k == "HELPER":
-            helper = v.partition("(")[0]
-        elif k not in ("COMMENT", ""):
-            raise line.error(f"unsupported rule option {k} in {{...}}")
-    return text[:m.start()], helper
+        return text, None
+    return m.group(1), m.group(2)
+
+
+def _finish(text, pairs_text, columns, path, lineno):
+    cols = split_columns(text, path, lineno)
+    if pairs_text is None or not pairs_text.strip():
+        return cols
+    pairs = parse_pairs(pairs_text, columns, path, lineno)
+    return apply_pairs(cols, pairs, columns, path, lineno)
+
+
+def split_line(text, columns, path=None, lineno=None):
+    """Split a config line into columns, honouring the alternate column/value
+    form. columns maps each column name to its position (see columns.py).
+    A line with no pairs splits exactly as split_columns does."""
+    if ";" in text:
+        text, _, pairs_text = text.partition(";")
+        if ";" in pairs_text:
+            raise ConfigError("only one semicolon (';') allowed on a line",
+                              path, lineno)
+    else:
+        text, pairs_text = _split_braces(text)
+    return _finish(text, pairs_text, columns, path, lineno)
+
+
+def split_rule(text, columns, path=None, lineno=None):
+    """Split a rules-style line into columns and the inline passthrough.
+    Returns (columns, inline_text_or_None).
+
+    Upstream reads ';;' as the start of raw matches and a single ';' as the
+    start of column/value pairs. shorewall-nft has always also taken raw
+    nft after a single ';'. Both are kept: the text after a single ';' is
+    pairs when every word is name=value, and raw nft otherwise. Braces are
+    looked for only before the passthrough, since nft sets use them."""
+    inline = None
+    i = text.find(";;")
+    if i >= 0:
+        text, inline = text[:i], text[i + 2:].strip()
+    j = text.find(";")
+    if j >= 0:
+        after = text[j + 1:]
+        if _looks_like_pairs(after):
+            return _finish(text[:j], after, columns, path, lineno), inline
+        # Raw nft after a single ';', kept whole, with any ';;' part.
+        raw = after.strip()
+        if inline is not None:
+            raw = f"{raw} ;; {inline}" if raw else inline
+        head, pairs_text = _split_braces(text[:j])
+        return _finish(head, pairs_text, columns, path, lineno), raw
+    text, pairs_text = _split_braces(text)
+    return _finish(text, pairs_text, columns, path, lineno), inline
 
 
 def split_columns(text, path=None, lineno=None):
