@@ -6,7 +6,7 @@ import re
 import socket
 import sys
 
-from . import capabilities, helpers, macros, valid
+from . import capabilities, columns, helpers, macros, valid
 from .errors import ConfigError
 from .loglevel import checked as check_level
 from .model import (AcctRule, CtRule, DnatRule, InBandwidth, Interface,
@@ -15,8 +15,7 @@ from .model import (AcctRule, CtRule, DnatRule, InBandwidth, Interface,
                     NatRule, NetmapRule, Policy, Provider, RtRule, Rule, SnatRule,
                     StopRule, TcClass, TcDevice, TcFilter, TcInterface, TcPri,
                     Zone, ZoneHost)
-from .reader import (read_file, split_columns, split_inline,
-                     split_options)
+from .reader import read_file, split_line, split_rule
 
 
 def _is_ip(spec):
@@ -141,7 +140,8 @@ def parse_actions(path, variables):
         return set()
     names = set()
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.ACTIONS,
+                          line.path, line.lineno)
         name = cols[0].split(":")[0]
         if name == "builtin" or (len(cols) > 1 and "builtin" in cols[1]):
             continue
@@ -165,7 +165,8 @@ def parse_zones(path, variables):
     zones = []
     names = set()
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.ZONES,
+                          line.path, line.lineno)
         name, _, parent_spec = cols[0].partition(":")
         parents = tuple(parent_spec.split(",")) if parent_spec else ()
         for p in parents:
@@ -181,10 +182,10 @@ def parse_zones(path, variables):
         # zone rather than silently ignore it.
         zopts = []
         ipsec_both, ipsec_in_col, ipsec_out_col = [], [], []
-        columns = [(cols[2] if len(cols) > 2 else "-", ipsec_both),
-                   (cols[3] if len(cols) > 3 else "-", ipsec_in_col),
-                   (cols[4] if len(cols) > 4 else "-", ipsec_out_col)]
-        for colval, bucket in columns:
+        opt_columns = [(cols[2] if len(cols) > 2 else "-", ipsec_both),
+                       (cols[3] if len(cols) > 3 else "-", ipsec_in_col),
+                       (cols[4] if len(cols) > 4 else "-", ipsec_out_col)]
+        for colval, bucket in opt_columns:
             if not colval or colval == "-":
                 continue
             for opt in colval.split(","):
@@ -253,7 +254,9 @@ IFACE_OPTIONS_KNOWN = IFACE_OPTIONS_ACTIVE | IFACE_OPTIONS_ACCEPTED
 def parse_interfaces(path, variables):
     interfaces = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        names = columns.INTERFACES_2 if line.fmt == 2 \
+            else columns.INTERFACES_1
+        cols = split_line(line.text, names, line.path, line.lineno)
         if len(cols) < 2:
             raise line.error("interfaces line needs ZONE INTERFACE")
         zone = cols[0] if cols[0] != "-" else None
@@ -330,7 +333,8 @@ def parse_policy(path, variables, zones=None):
             raise line.error(f"unknown zone {z}")
 
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.POLICY,
+                          line.path, line.lineno)
         if len(cols) < 3:
             raise line.error("policy line needs SOURCE DEST POLICY")
         fw = variables.get("FW", "fw")
@@ -836,7 +840,8 @@ def parse_blrules(path, variables, fw_zone, family=4, zones=None):
     normal processing; BLACKLIST takes the configured disposition."""
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.BLRULES,
+                          line.path, line.lineno)
         if len(cols) < 3:
             raise line.error("blrules line needs ACTION SOURCE DEST")
         m = ACTION_RE.match(cols[0])
@@ -878,12 +883,10 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
         section = line.section or "NEW"
         if section not in SECTIONS:
             raise line.error(f"unknown ?SECTION {section}")
-        main, inline = split_inline(line.text)
-        # A trailing {option=value,...} block carries per-rule options, of
-        # which HELPER (the conntrack helper, github #23) is the one we act
-        # on. It is stripped before the columns are split.
-        main, helper = split_options(main, line)
-        cols = split_columns(main, line.path, line.lineno)
+        # Columns may also be given by name, in a trailing {name=value}
+        # block or after a single ';'. HELPER (github #23) is one of them.
+        cols, inline = split_rule(line.text, columns.RULES, line.path,
+                                  line.lineno)
         if len(cols) < 3:
             raise line.error("rule needs ACTION SOURCE DEST")
         m = ACTION_RE.match(cols[0])
@@ -927,12 +930,12 @@ def parse_rules(path, variables, fw_zone, family=4, zones=None):
         def col(n):
             return cols[n] if len(cols) > n and cols[n] != "-" else ""
 
-        # The HELPER column names the conntrack helper, as {helper=name}
-        # does. In the NEW section the helper is attached to the connection
-        # an ACCEPT, DNAT or REDIRECT rule accepts; in the RELATED section
-        # it is a match on the helper that created the expectation
+        # The HELPER column, or {helper=name}, names the conntrack helper.
+        # In the NEW section the helper is attached to the connection an
+        # ACCEPT, DNAT or REDIRECT rule accepts; in the RELATED section it
+        # is a match on the helper that created the expectation
         # (shorewall-rules(5)).
-        helper = col(14) or helper
+        helper = col(14).partition("(")[0]
         helper_proto = ""
         # A RELATED rule matches the expected connection, whose protocol
         # need not be the helper's own (amanda's data runs over tcp).
@@ -1159,7 +1162,8 @@ def parse_stoppedrules(path, variables, interfaces, fw_zone=None):
         head, sep, addr = spec.partition(":")
         return (head in fw_names, addr if sep else "")
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.STOPPEDRULES,
+                          line.path, line.lineno)
         action = cols[0]
         if action not in ("ACCEPT", "NOTRACK", "DROP"):
             raise line.error(f"invalid stoppedrules ACTION ({action}); it "
@@ -1226,7 +1230,8 @@ def parse_ecn(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.ECN,
+                          line.path, line.lineno)
         iface = logical.get(cols[0], cols[0])
         hosts = cols[1] if len(cols) > 1 and cols[1] != "-" else ""
         # interface and hosts reach the ruleset; validate at the boundary.
@@ -1244,7 +1249,8 @@ def parse_nat(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.NAT,
+                          line.path, line.lineno)
         if len(cols) < 3:
             raise line.error("nat line needs EXTERNAL INTERFACE INTERNAL")
         external = cols[0]
@@ -1487,7 +1493,8 @@ def parse_netmap(path, variables, interfaces, family=4):
     out = []
     line_by_origin = {}
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.NETMAP,
+                          line.path, line.lineno)
         if len(cols) < 4:
             raise line.error("netmap line needs TYPE NET1 INTERFACE NET2")
         if len(cols) > 8:
@@ -1648,7 +1655,8 @@ def parse_tcinterfaces(path, variables, interfaces):
     out = []
     seen = set()
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.TCINTERFACES,
+                          line.path, line.lineno)
         iface = cols[0]
         if iface in ("", "-"):
             raise line.error("tcinterfaces INTERFACE must be specified")
@@ -1682,7 +1690,8 @@ def parse_tcpri(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.TCPRI,
+                          line.path, line.lineno)
         band = valid.integer(cols[0], line, "tcpri band")
         if band not in (1, 2, 3):
             raise line.error(f"tcpri band must be 1, 2 or 3, not {band}")
@@ -1710,7 +1719,8 @@ def parse_tcdevices(path, variables, interfaces):
     out = []
     number = 0
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.TCDEVICES,
+                          line.path, line.lineno)
         iface = cols[0]
         if ":" in iface:
             num, _, iface = iface.partition(":")
@@ -1741,7 +1751,8 @@ def parse_tcclasses(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.TCCLASSES,
+                          line.path, line.lineno)
         if len(cols) < 5:
             raise line.error("tcclasses line needs INTERFACE MARK RATE "
                              "CEIL PRIO")
@@ -1788,7 +1799,8 @@ def parse_tcfilters(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.TCFILTERS,
+                          line.path, line.lineno)
         if not cols or cols[0] in ("", "-"):
             raise line.error("tcfilters CLASS must be specified")
         dev, sep, minor = cols[0].partition(":")
@@ -1834,7 +1846,8 @@ def parse_mangle(path, variables, interfaces, family=4, fw_zone="fw"):
     known = {i.physical for i in interfaces} | set(logical)
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        names = columns.MANGLE_6 if family == 6 else columns.MANGLE_4
+        cols = split_line(line.text, names, line.path, line.lineno)
         m = MANGLE_RE.match(cols[0])
         if not m:
             raise line.error(f"cannot parse mangle action {cols[0]}")
@@ -1893,7 +1906,8 @@ def parse_providers(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.PROVIDERS,
+                          line.path, line.lineno)
         if len(cols) < 6:
             raise line.error("providers line needs NAME NUMBER MARK "
                              "DUPLICATE INTERFACE GATEWAY")
@@ -1962,7 +1976,8 @@ def parse_rtrules(path, variables, interfaces, providers):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.RTRULES,
+                          line.path, line.lineno)
         if len(cols) < 4:
             raise line.error("rtrules line needs SOURCE DEST PROVIDER "
                              "PRIORITY")
@@ -2035,7 +2050,8 @@ def parse_maclist(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.MACLIST,
+                          line.path, line.lineno)
         if len(cols) < 3:
             raise line.error("maclist needs DISPOSITION INTERFACE MAC")
         disp, _, level = cols[0].partition(":")
@@ -2062,7 +2078,8 @@ def parse_proxyarp(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.PROXYARP,
+                          line.path, line.lineno)
         if len(cols) < 3:
             raise line.error("proxyarp needs ADDRESS INTERFACE EXTERNAL")
         haveroute = _yes(cols[3]) if len(cols) > 3 and cols[3] != "-" else False
@@ -2088,7 +2105,8 @@ def parse_routes(path, variables, interfaces, providers):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.ROUTES,
+                          line.path, line.lineno)
         if len(cols) < 2:
             raise line.error("routes needs PROVIDER DEST")
         provider = cols[0]
@@ -2220,7 +2238,12 @@ def parse_conntrack(path, variables, interfaces, fw_zone=None, zones=None):
     zones = set(zones or ())
     out = []
     for line in read_file(path, variables, max_format=3):
-        cols = split_columns(line.text, line.path, line.lineno)
+        # FORMAT 1 has no ACTION column, except for the legacy CT: entry
+        # handled below.
+        names = columns.CONNTRACK_1 \
+            if line.fmt == 1 and not line.text.lstrip().startswith("CT:") \
+            else columns.CONNTRACK
+        cols = split_line(line.text, names, line.path, line.lineno)
         fmt = line.fmt
         # Earlier releases read a CT: entry in a file with no ?FORMAT line
         # as a FORMAT 3 action bound to both chains. Keep doing that rather
@@ -2334,7 +2357,8 @@ def parse_accounting(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.ACCOUNTING,
+                          line.path, line.lineno)
         m = ACCT_RE.match(cols[0])
         cm = COUNT_RE.match(cols[0])
         done = DONE_RE.match(cols[0])
@@ -2406,7 +2430,8 @@ def parse_hosts(path, variables, interfaces, zones):
     zone_names = {z.name for z in zones}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.HOSTS,
+                          line.path, line.lineno)
         if len(cols) < 2:
             raise line.error("hosts line needs ZONE HOST(S)")
         zone = cols[0]
@@ -2463,7 +2488,8 @@ def parse_tunnels(path, variables, fw_zone):
         return proto.lower(), port
 
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.TUNNELS,
+                          line.path, line.lineno)
         if len(cols) < 2:
             raise line.error("tunnels line needs TYPE ZONE")
         kind = cols[0]
@@ -2537,7 +2563,8 @@ def parse_masq(path, variables, interfaces):
     logical = {i.logical: i.physical for i in interfaces}
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        cols = split_line(line.text, columns.MASQ,
+                          line.path, line.lineno)
         iface, _, dest_addr = cols[0].partition(":")
         dest_phys = logical.get(iface, iface)
         # dest_phys reaches oifname in the ruleset; a metacharacter injects.
@@ -2586,7 +2613,8 @@ def parse_snat(path, variables, interfaces):
                       | set(logical.values()))
     out = []
     for line in read_file(path, variables):
-        cols = split_columns(line.text, line.path, line.lineno)
+        names = columns.SNAT_2 if line.fmt >= 2 else columns.SNAT_1
+        cols = split_line(line.text, names, line.path, line.lineno)
         m = SNAT_ACTION_RE.match(cols[0])
         if not m:
             raise line.error(f"unsupported snat action {cols[0]}")

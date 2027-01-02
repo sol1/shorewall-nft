@@ -23,6 +23,12 @@ Both a single `;` and the `;;` upstream uses for INLINE are accepted.
 The text after the semicolon is passed through untouched and placed
 after the parsed matches, before the verdict.
 
+Upstream reads a single `;` as the start of column/value pairs
+(`; proto:tcp dport:22`). shorewall-nft does the same when every word
+after the `;` has the name=value shape, which raw nft never does in
+every word. Anything else after a single `;` is raw nft, so files
+written for either reading keep working (github #65).
+
 ## The INLINE action
 
 `INLINE(verdict)` writes the verdict in the ACTION column and leaves

@@ -52,6 +52,12 @@ Raw nft passthrough (the inline `;` and `;;` syntax and the INLINE
 action) lets a rule carry raw nft for anything without a column. See
 docs/passthrough.md.
 
+Columns may be given by name in every table file, in a trailing
+`{name=value ...}` block or after a single `;`, with the column names
+upstream uses (the "Alternate Specification of Column Values" section
+of configuration_file_basics). The names per file are in
+src/shorewall_nft/columns.py.
+
 ## Not yet supported (fail loud, no silent drops): 5
 
 These raise a clear compile error naming the file. None is silently

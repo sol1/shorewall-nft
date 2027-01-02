@@ -18,7 +18,8 @@ from dataclasses import dataclass
 
 from .errors import ConfigError
 from .loglevel import checked as check_level
-from .reader import read_file, split_columns, split_options
+from . import columns
+from .reader import read_file, split_rule
 
 MACRO_DIR = os.path.join(os.path.dirname(__file__), "data", "macros")
 MACRO_DIR6 = os.path.join(os.path.dirname(__file__), "data", "macros6")
@@ -115,7 +116,7 @@ def _parse_side(col, own, line, name):
     if col in ("-", ""):
         return (own, "")
     if "{" in col or "=" in col:
-        raise line.error(f"macro {name}: column pairs not supported yet")
+        raise line.error(f"macro {name}: invalid column ({col})")
     base, _, addr = col.partition(":")
     if base in ("SOURCE", "DEST"):
         return (base, addr)
@@ -262,13 +263,18 @@ def _load(name, variables, family=4):
     path = _find(name, family)
     entries = []
     for line in read_file(path, variables):
-        # A macro line names its conntrack helper the way a rule does: in a
-        # trailing {helper=name} block (the shipped FTP, SIP, TFTP and
-        # similar macros do) or in the HELPER column, the fifteenth.
-        text, helper = split_options(line.text, line)
-        cols = split_columns(text, line.path, line.lineno)
+        # A macro line takes the rules columns, by position or by name. It
+        # names its conntrack helper the way a rule does: in the HELPER
+        # column, the fifteenth, or in a trailing {helper=name} block, as
+        # the shipped FTP, SIP, TFTP and similar macros do.
+        cols, inline = split_rule(line.text, columns.MACRO, line.path,
+                                  line.lineno)
+        if inline is not None:
+            raise line.error(f"macro {name}: inline matches not supported "
+                             "in a macro")
+        helper = ""
         if len(cols) > 14 and cols[14] != "-":
-            helper = cols[14]
+            helper = cols[14].partition("(")[0]
         if any(c != "-" for c in cols[6:14]) or len(cols) > 15:
             raise line.error(f"macro {name}: extra columns not supported yet")
         m = ACTION_RE.match(cols[0])
